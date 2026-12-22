@@ -27,6 +27,7 @@ const FILTERS = {
   "em-analise": "Pedidos em análise",
   "em-ferias": "Em férias agora",
   "sem-12-meses": "Ainda sem 12 meses",
+  "sem-admissao": "Sem data de admissão",
 } as const;
 type Filter = keyof typeof FILTERS;
 
@@ -44,6 +45,8 @@ function matches(m: TeamVacationMember, filter: Filter, today: string) {
       return m.onVacation;
     case "sem-12-meses":
       return m.applicable && m.eligibleFrom !== null && m.eligibleFrom > today;
+    case "sem-admissao":
+      return !m.hireDate;
     default:
       return true;
   }
@@ -133,7 +136,7 @@ export function VacationTeamTable({ members, today, initialFilter = "todos" }: {
                   </Td>
                   <Td data-label="Situação">
                     <span className="flex flex-wrap gap-1.5">
-                      {!m.applicable ? <Badge tone="neutral">Não se aplica</Badge> : status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
+                      {!m.hireDate ? <Badge tone="neutral">Sem data de admissão</Badge> : !m.applicable ? <Badge tone="neutral">Não se aplica</Badge> : status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
                       {m.onVacation ? <Badge tone="blue">Em férias</Badge> : null}
                       {m.pendingRequests ? <Badge tone="yellow">{plural(m.pendingRequests, "pedido", "pedidos")} em análise</Badge> : null}
                     </span>

@@ -16,7 +16,7 @@ const draft = {
 export const vacationRequestSchema = z.strictObject(draft);
 export type VacationRequestInput = z.infer<typeof vacationRequestSchema>;
 
-/** Lançamento do G&G para outra pessoa: histórico ou férias acertadas fora da plataforma. Nasce aprovado. */
+/** Lançamento da gestão direta ou do G&G para outra pessoa: histórico ou férias acertadas fora da plataforma. Nasce aprovado. */
 export const vacationRecordSchema = z.strictObject({
   ...draft,
   userId: z.uuid(),
@@ -37,6 +37,10 @@ export type VacationCancelInput = z.infer<typeof vacationCancelSchema>;
 /** Início do controle de férias na plataforma (configuração da empresa). */
 export const vacationSettingsSchema = z.strictObject({ trackingSince: isoDate });
 export type VacationSettingsInput = z.infer<typeof vacationSettingsSchema>;
+
+/** Data de admissão informada pela gestão direta (quando em branco) ou pelo G&G. */
+export const vacationHireDateSchema = z.strictObject({ hireDate: isoDate });
+export type VacationHireDateInput = z.infer<typeof vacationHireDateSchema>;
 
 export const vacationParamsSchema = z.strictObject({ requestId: z.uuid() });
 export const vacationPersonParamsSchema = z.strictObject({ userId: z.uuid() });

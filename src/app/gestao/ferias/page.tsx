@@ -1,7 +1,8 @@
 import { AlarmClock, CalendarX2, ClipboardList, Plane, type LucideIcon } from "lucide-react";
 import type { Metadata, Route } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
-import { Skeleton } from "@/design-system/components/feedback";
+import { Alert, Skeleton } from "@/design-system/components/feedback";
 import { LinkTabs } from "@/design-system/components/link-tabs";
 import { cn } from "@/design-system/cn";
 import { TrackingSinceButton } from "@/features/vacations/actions";
@@ -47,6 +48,8 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
   const raw = Array.isArray(sp.aba) ? sp.aba[0] : sp.aba;
   const tab: Tab = TABS.some((t) => t.value === raw) ? (raw as Tab) : "visao-geral";
   const managers = Object.fromEntries(team.members.map((m) => [m.id, m.managerName]));
+  const withoutHireDate = team.members.filter((m) => !m.hireDate).length;
+  const onlyWithoutHireDate = (Array.isArray(sp.filtro) ? sp.filtro[0] : sp.filtro) === "sem-admissao";
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -62,13 +65,26 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
         <Kpi label="Pedidos em análise" value={team.kpis.pending} hint="aguardando a gestão direta" icon={ClipboardList} tone="bg-yellow-100 text-yellow-800" />
         <Kpi label="Em férias agora" value={team.kpis.onVacation} hint={`${team.kpis.upcoming} saem nos próximos 30 dias`} icon={Plane} tone="bg-blue-100 text-blue-700" />
       </section>
+      {withoutHireDate ? (
+        <Alert
+          tone="warning"
+          title={withoutHireDate === 1 ? "1 pessoa está sem data de admissão" : `${withoutHireDate} pessoas estão sem data de admissão`}
+          action={
+            <Link href={"/gestao/ferias?filtro=sem-admissao" as Route} className="text-body-sm font-semibold text-purple-600 underline-offset-2 hover:underline">
+              Ver quem falta
+            </Link>
+          }
+        >
+          Sem ela não há saldo nem prazos. Abra a pessoa, informe a data em que ela começou na empresa e lance as férias que ela já tirou.
+        </Alert>
+      ) : null}
       <LinkTabs
         variant="soft"
         label="Seções das férias"
         current={tab}
         items={TABS.map((t) => ({ ...t, label: t.value === "solicitacoes" && team.kpis.pending ? `${t.label} (${team.kpis.pending})` : t.label, href: (t.value === "visao-geral" ? "/gestao/ferias" : `/gestao/ferias?aba=${t.value}`) as Route }))}
       />
-      {tab === "visao-geral" ? <VacationTeamTable members={team.members} today={team.today} /> : null}
+      {tab === "visao-geral" ? <VacationTeamTable key={onlyWithoutHireDate ? "sem-admissao" : "todos"} members={team.members} today={team.today} initialFilter={onlyWithoutHireDate ? "sem-admissao" : "todos"} /> : null}
       {tab === "solicitacoes" ? <PendingRequests requests={team.pending} managers={managers} /> : null}
       {tab === "mapa" ? <VacationMap members={team.members} entries={team.calendar} today={team.today} /> : null}
     </div>

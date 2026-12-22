@@ -186,7 +186,7 @@ erDiagram
     uuid user_id PK, FK
     text employee_code UK
     text preferred_name
-    date hire_date
+    date hire_date "opcional: em branco até a gestão informar"
     text contract_type "clt | pj | intern | apprentice | temporary"
     text employment_status "active | on_leave | terminated"
     text headline
@@ -226,7 +226,7 @@ erDiagram
 - **Hierarquia:** diretoria → área → subárea em `org_units`. A raiz é sempre `directorate` e só ela não tem pai (CHECK); ninguém é pai de si mesmo. `business_units` (localidade/filial) é ortogonal à hierarquia.
 - **Vigência, nunca sobrescrita:** lotação e gestor fecham o registro atual (`valid_to`) e abrem outro. Índice único parcial garante **uma** lotação e **um** gestor atuais por pessoa (`valid_to IS NULL`); `valid_to > valid_from`. Sem `DELETE` para o runtime.
 - Ninguém é gestor de si mesmo (CHECK).
-- `employee_profiles` é 1:1 com `users`; uma pessoa convidada pode ainda não ter perfil de RH.
+- `employee_profiles` é 1:1 com `users`; uma pessoa convidada pode ainda não ter perfil de RH. `hire_date` é opcional (0048): sem ela não há períodos de férias nem recorte por tempo de casa ([vacations.md](vacations.md#fluxos)).
 - `profile_field_policies` define, por empresa, quais campos a própria pessoa pode editar.
 - Arquivamento (`archived_at`) em vez de exclusão para áreas, unidades e cargos.
 

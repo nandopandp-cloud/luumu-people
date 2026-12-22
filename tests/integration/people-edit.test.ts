@@ -46,6 +46,9 @@ describe("colaboradores: edição dos dados pela gestão", () => {
   it("G&G edita nome, data de entrada, contrato, vínculo, matrícula e telefone; auditoria só com os nomes dos campos", async () => {
     const juliana = await session("juliana");
     const otavio = await userOf("aurora", "otavio");
+    // Férias lançadas apontam o período da admissão atual: a data só muda sem lançamentos ativos.
+    expect((await patch(juliana.cookie, otavio.id, { hireDate: "2021-10-01" })).status).toBe(409);
+    await rowsOf(sql`update vacation_requests set status = 'cancelled', cancelled_by = ${juliana.actor.userId}, cancelled_at = now() where user_id = ${otavio.id} and status in ('pending', 'approved')`);
     const res = await patch(juliana.cookie, otavio.id, {
       name: "Otávio Ferraz Lima",
       hireDate: "2021-10-01",

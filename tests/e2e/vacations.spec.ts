@@ -77,8 +77,9 @@ test.describe("Férias", () => {
     await page.getByRole("link", { name: "Ver férias de Helena Duarte" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Helena Duarte" })).toBeVisible();
     await expect(page.getByText(/de férias vencidos/)).toBeVisible();
-    // A gestão acompanha, mas só o G&G lança histórico.
-    await expect(page.getByRole("button", { name: "Lançar férias" })).toHaveCount(0);
+    // A gestão direta lança o histórico de quem lidera; a admissão já informada, só o G&G corrige.
+    await expect(page.getByRole("button", { name: "Lançar férias" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /admissão/ })).toHaveCount(0);
     await expectAccessible(page);
   });
 

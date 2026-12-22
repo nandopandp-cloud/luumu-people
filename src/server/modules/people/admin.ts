@@ -324,9 +324,14 @@ export async function updatePerson(actor: AuthenticatedActor, userId: string, in
       for (const key of ["preferredName", "hireDate", "employeeCode", "contractType", "employmentStatus", "phone"] as const) {
         if (input[key] !== undefined && input[key] !== current[key]) Object.assign(profile, { [key]: input[key] });
       }
+      if (profile.hireDate !== undefined && current.hireDate) {
+        // Os lançamentos de férias apontam o período aquisitivo da admissão atual (docs/vacations.md).
+        const [entry] = await tx.select({ id: s.vacationRequests.id }).from(s.vacationRequests).where(and(eq(s.vacationRequests.userId, userId), inArray(s.vacationRequests.status, ["pending", "approved"]))).limit(1);
+        if (entry) throw conflict("Esta pessoa já tem férias lançadas ou em análise pela data de admissão atual. Cancele esses lançamentos antes de mudar a data.");
+      }
       if (Object.keys(profile).length) {
         if (current.hasProfile) await tx.update(s.employeeProfiles).set(profile).where(eq(s.employeeProfiles.userId, userId));
-        else await tx.insert(s.employeeProfiles).values({ userId, tenantId: actor.tenantId, hireDate: input.hireDate ?? day, ...profile });
+        else await tx.insert(s.employeeProfiles).values({ userId, tenantId: actor.tenantId, hireDate: input.hireDate ?? null, ...profile });
         Object.keys(profile).forEach((k) => changed.add(k));
       }
 

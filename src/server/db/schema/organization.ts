@@ -125,7 +125,7 @@ export const employeeProfiles = pgTable(
     tenantId: tenantId(),
     employeeCode: text("employee_code"),
     preferredName: text("preferred_name"),
-    hireDate: date("hire_date", { mode: "string" }).notNull(),
+    hireDate: date("hire_date", { mode: "string" }),
     contractType: text("contract_type", { enum: CONTRACT_TYPES }).notNull().default("clt"),
     employmentStatus: text("employment_status", { enum: EMPLOYMENT_STATUSES }).notNull().default("active"),
     phone: text("phone"),

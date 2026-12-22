@@ -36,23 +36,32 @@ function urgent(periods: AcquisitionPeriod[]) {
  * Férias de uma pessoa: indicadores, avisos (elegibilidade, vencidas, a vencer),
  * períodos aquisitivos e o histórico de pedidos. `self` muda o tom dos textos.
  */
-export function VacationOverviewView({ overview, actions }: { overview: VacationOverview; actions?: ReactNode }) {
+export function VacationOverviewView({ overview, actions, setup }: { overview: VacationOverview; actions?: ReactNode; setup?: ReactNode }) {
   const { periods, today } = overview;
   const self = overview.isSelf;
   const next = urgent(periods);
   const current = periods.find((p) => p.status === "accruing") ?? null;
 
-  if (!overview.applicable) {
+  if (overview.missingHireDate) {
     return (
       <Card>
         <EmptyState
-          title="Férias não controladas na plataforma"
+          title="Data de admissão não informada"
           description={
-            overview.person.hireDate
-              ? "Este tipo de contrato não tem férias controladas aqui. Fale com o time de Gente & Gestão."
-              : "A data de admissão ainda não foi cadastrada. O time de Gente & Gestão completa o cadastro."
+            self
+              ? "Seu saldo e seus prazos de férias aparecem assim que sua gestão direta informar a sua data de admissão."
+              : "Informe a data de admissão para calcular os períodos aquisitivos, o saldo e os prazos. Depois, lance as férias que já foram tiradas."
           }
+          action={setup}
         />
+      </Card>
+    );
+  }
+
+  if (!overview.applicable) {
+    return (
+      <Card>
+        <EmptyState title="Férias não controladas na plataforma" description="Este tipo de contrato não tem férias controladas aqui. Fale com o time de Gente & Gestão." />
       </Card>
     );
   }
@@ -231,7 +240,7 @@ function HistoryCard({ overview }: { overview: VacationOverview }) {
   const { requests } = overview;
   return (
     <Card className="p-5 sm:p-6">
-      <CardHeader title="Histórico de férias" description="Pedidos, aprovações e férias lançadas pelo time de Gente & Gestão." />
+      <CardHeader title="Histórico de férias" description="Pedidos, aprovações e férias lançadas pela gestão ou pelo time de Gente & Gestão." />
       {requests.length === 0 ? (
         <EmptyState compact title="Nenhuma férias registrada ainda" description={overview.isSelf ? "Seus pedidos e férias aparecem aqui." : undefined} />
       ) : (
@@ -268,7 +277,7 @@ function HistoryCard({ overview }: { overview: VacationOverview }) {
                   <Td data-label="Situação">
                     <span className="flex flex-wrap gap-1.5">
                       <Badge tone={status.tone}>{status.label}</Badge>
-                      {r.source === "record" ? <Badge tone="neutral">Lançada pelo G&G</Badge> : null}
+                      {r.source === "record" ? <Badge tone="neutral">Lançada</Badge> : null}
                       {r.exceedsDeadline && (r.status === "pending" || r.status === "approved") ? <Badge tone="orange">Após o prazo</Badge> : null}
                     </span>
                   </Td>

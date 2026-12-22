@@ -1,0 +1,1 @@
+ALTER TABLE "employee_profiles" ALTER COLUMN "hire_date" DROP NOT NULL;

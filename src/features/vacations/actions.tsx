@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarPlus, Check, History, Settings2, X } from "lucide-react";
+import { CalendarCheck, CalendarPlus, Check, History, Settings2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { Button } from "@/design-system/components/button";
@@ -200,7 +200,7 @@ export function RequestVacationButton({ period, entries, today, managerName }: {
   );
 }
 
-/** "Lançar férias" (G&G): histórico da planilha ou férias acertadas fora da plataforma. Nasce aprovado. */
+/** "Lançar férias" (gestão direta ou G&G): histórico da planilha ou férias acertadas fora da plataforma. Nasce aprovado. */
 export function RecordVacationButton({ userId, personName, periods, entries, today }: { userId: string; personName: string; periods: AcquisitionPeriod[]; entries: VacationEntry[]; today: string }) {
   const choices = periods.filter((p) => p.status !== "accruing" && p.availableDays > 0);
   const [open, setOpen] = useState(false);
@@ -393,6 +393,39 @@ export function TrackingSinceButton({ value, today }: { value: string; today: st
       >
         {error ? <Alert tone="error" title={error} /> : null}
         <Field label="Controle desde">{({ id }) => <DatePicker id={id} value={date} onChange={setDate} max={today} />}</Field>
+        <Footer pending={pending} onCancel={() => setOpen(false)} label="Salvar" disabled={!date} />
+      </form>
+    </Modal>
+  );
+}
+
+/** Data de admissão (gestão direta quando em branco; G&G corrige): base dos períodos aquisitivos. */
+export function HireDateButton({ userId, personName, value, today }: { userId: string; personName: string; value: string | null; today: string }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState<string | null>(value);
+  const { error, pending, submit } = useSubmit(() => setOpen(false));
+  return (
+    <Modal
+      open={open}
+      onOpenChange={setOpen}
+      title={value ? "Corrigir data de admissão" : "Informar data de admissão"}
+      description={`A data em que ${personName} começou na empresa. Ela define os períodos aquisitivos, o saldo e os prazos de férias. Depois de informada, só o time de Gente & Gestão corrige.`}
+      trigger={
+        <Button variant={value ? "ghost" : "primary"} size={value ? "sm" : "md"}>
+          <CalendarCheck aria-hidden /> {value ? "Corrigir admissão" : "Informar data de admissão"}
+        </Button>
+      }
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!date) return;
+          submit(() => api(`/api/v1/vacations/people/${userId}`, { method: "PATCH", body: { hireDate: date } }), "Data de admissão salva.");
+        }}
+      >
+        {error ? <Alert tone="error" title={error} /> : null}
+        <Field label="Data de admissão">{({ id }) => <DatePicker id={id} value={date} onChange={setDate} max={today} />}</Field>
         <Footer pending={pending} onCancel={() => setOpen(false)} label="Salvar" disabled={!date} />
       </form>
     </Modal>

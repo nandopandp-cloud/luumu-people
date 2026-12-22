@@ -71,9 +71,10 @@ Paginação por cursor: `?cursor=…&limit=…` → `{ items, nextCursor }`.
 | GET / POST | `/api/v1/vacations` | autenticado | as próprias férias (períodos, saldo, prazos, histórico) / pede férias `{ startDate, days, abonoDays?, note? }` — regras em [vacations.md](vacations.md); nasce em análise |
 | POST | `/api/v1/vacations/:requestId/decision` | `vacation.approve` + gestão direta atual (ou `vacation.manage` TENANT); nunca as próprias | `{ decision: approve \| reject, note? }` (409 se já decidido) |
 | POST | `/api/v1/vacations/:requestId/cancel` | a pessoa (em análise), quem decide (antes do início) ou `vacation.manage` TENANT | `{ note? }`; os dias voltam ao saldo |
-| POST | `/api/v1/vacations/records` | `vacation.manage` (TENANT), nunca para si | lança férias aprovadas `{ userId, startDate, days, abonoDays?, acquisitionStart?, note? }` (histórico) |
+| POST | `/api/v1/vacations/records` | `vacation.approve` + gestão direta atual (ou `vacation.manage` TENANT), nunca para si | lança férias aprovadas `{ userId, startDate, days, abonoDays?, acquisitionStart?, note? }` (histórico) |
 | GET | `/api/v1/vacations/team` | `vacation.read` | pessoas no escopo com situação, pedidos em análise, mapa e indicadores |
 | GET | `/api/v1/vacations/people/:userId` | `vacation.read` no escopo (fora: 404) | férias de uma pessoa |
+| PATCH | `/api/v1/vacations/people/:userId` | `vacation.approve` + gestão direta atual com a data em branco (ou `vacation.manage` TENANT); nunca a própria | data de admissão `{ hireDate }` (não futura); 409 com férias lançadas ou em análise; auditado como `people.updated` |
 | PATCH | `/api/v1/vacations/settings` | `vacation.manage` (TENANT) | início do controle `{ trackingSince }` (não futuro); auditado como `tenant.settings_changed` |
 | GET | `/api/v1/reports/development` | `reports.export` | CSV do desenvolvimento (pessoas no escopo de `development.read` ∩ `reports.export`); células neutralizadas contra injeção de fórmulas; auditado |
 | POST / DELETE | `/api/v1/me/cover` | autenticado | troca (multipart `file`, imagem até 3 MB) ou remove a capa do próprio perfil |

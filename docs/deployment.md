@@ -70,6 +70,8 @@ A troca obrigatória de senha precisa estar **publicada antes** do passo 3.
 
 Aplique sempre com `pnpm db:migrate` (registra em `drizzle.__drizzle_migrations`). Em 15/10/2026 o registro estava parado na 0028 porque as migrations 0011–0016 e 0029–0041 tinham sido aplicadas fora do migrador; as proteções (RLS, permissões, cofre) foram conferidas, as entradas faltantes registradas e a 0042/0043 aplicadas.
 
+Em 22/12/2026 aconteceu de novo: a 0044–0047 (pesquisas e férias) foram aplicadas fora do migrador. O esquema e a segurança estavam completos, mas o registro parou na 0043 e o catálogo não foi sincronizado — as permissões `vacation.*` não existiam e ninguém via Gestão → Férias. Correção: registrar as entradas faltantes (`hash` = SHA-256 do arquivo `.sql`, `created_at` = `when` do `_journal.json`) e rodar o workflow, que sincroniza o catálogo. **Nunca** aplique o SQL de uma migration à mão: além de não registrar, pula o `syncCatalog()`.
+
 ## Custos (Vercel Functions e Blob)
 
 O custo vem de **chamadas à API** (cada uma é uma invocação + transações no Neon) e de **arquivos no Blob**. O que já está aplicado:

@@ -124,7 +124,8 @@ describe("controle de férias", () => {
     expect(outside.status).toBe(404);
     const inside = await call(personRoute.GET, { path: "/x", cookie: await cookie("carla"), params: { userId: await idOf("helena") } });
     expect(inside.status).toBe(200);
-    expect(inside.json.canRecord).toBe(false);
+    // A Carla é a gestão direta da Helena: lança o histórico dela.
+    expect(inside.json.canRecord).toBe(true);
   });
 
   it("papéis: colaborador não vê a equipe; Editor acompanha a empresa toda sem decidir nem lançar", async () => {
@@ -154,6 +155,56 @@ describe("controle de férias", () => {
 
     const own = await call(recordsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("juliana"), body: { userId: await idOf("juliana"), startDate: "2025-01-06", days: 10 } });
     expect(own.status).toBe(403);
+  });
+
+  it("sem data de admissão: a gestão direta informa uma vez e lança o histórico; o G&G corrige", async () => {
+    const { db } = await testDatabase();
+    const gabriel = await idOf("gabriel");
+    // Como na importação real: admissão em branco e nenhum lançamento ativo.
+    await db.execute(sql`update vacation_requests set status = 'cancelled', cancelled_by = ${await idOf("juliana")}, cancelled_at = now() where user_id = ${gabriel} and status in ('pending', 'approved')`);
+    await db.execute(sql`update employee_profiles set hire_date = null where user_id = ${gabriel}`);
+
+    const own = await getVacationOverview(await actorOf("gabriel"));
+    expect(own).toMatchObject({ missingHireDate: true, applicable: false, canRequest: false, canSetHireDate: false, periods: [] });
+    const team = await listTeamVacations(await actorOf("carla"));
+    expect(team.members.find((m) => m.id === gabriel)).toMatchObject({ hireDate: null, applicable: false });
+
+    const setHire = (key: string, hireDate: string, userId = gabriel) =>
+      cookie(key).then((c) => call(personRoute.PATCH, { path: "/x", method: "PATCH", cookie: c, params: { userId }, body: { hireDate } }));
+    // A própria pessoa não chega à rota; a gestão indireta não informa; nada de data futura nem campos extras.
+    expect((await setHire("gabriel", "2022-06-04")).status).toBe(403);
+    expect((await setHire("ricardo", "2022-06-04")).status).toBe(403);
+    expect((await setHire("carla", addDays(today, 1))).status).toBe(400);
+    expect((await call(personRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("carla"), params: { userId: gabriel }, body: { hireDate: "2022-06-04", contractType: "pj" } })).status).toBe(400);
+    // Fora do escopo: 404.
+    expect((await setHire("carla", "2022-06-04", await idOf("renata"))).status).toBe(404);
+
+    const before = await getVacationOverview(await actorOf("carla"), gabriel);
+    expect(before).toMatchObject({ missingHireDate: true, canSetHireDate: true, canRecord: false });
+    const saved = await setHire("carla", "2022-06-04");
+    expect(saved.status).toBe(200);
+    const [audit] = ((await db.execute(sql`select actor_user_id as actor, metadata from audit_logs where action = 'people.updated' and resource_id = ${gabriel} order by created_at desc limit 1`)) as unknown as { rows: { actor: string; metadata: unknown }[] }).rows;
+    expect(audit).toEqual({ actor: await idOf("carla"), metadata: { fields: ["hireDate"], via: "vacations" } });
+    // Depois de informada, só o G&G corrige.
+    expect((await setHire("carla", "2022-06-05")).status).toBe(403);
+
+    const filled = await getVacationOverview(await actorOf("carla"), gabriel);
+    expect(filled).toMatchObject({ missingHireDate: false, applicable: true, canRecord: true, canSetHireDate: false });
+    const first = filled.periods[0]!;
+    expect(first.start).toBe("2022-06-04");
+
+    // A gestão direta lança férias já tiradas; a indireta não.
+    const body = { userId: gabriel, acquisitionStart: first.start, startDate: addDays(first.acquiredOn, 30), days: 20, note: "Tiradas antes da plataforma" };
+    expect((await call(recordsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("ricardo"), body })).status).toBe(403);
+    const record = await call(recordsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("carla"), body });
+    expect(record.status).toBe(201);
+    const after = await getVacationOverview(await actorOf("gabriel"));
+    expect(after.requests.find((r) => r.id === record.json.id)).toMatchObject({ status: "approved", source: "record", decidedByName: "Carla Mendes" });
+    expect(after.availableDays).toBe(filled.availableDays - 20);
+    expect(after.periods.find((p) => p.start === first.start)).toMatchObject({ remainingDays: 10 });
+
+    // Com férias lançadas, nem o G&G muda a admissão (os lançamentos apontam o período).
+    expect((await setHire("juliana", "2022-06-05")).status).toBe(409);
   });
 
   it("início do controle: só G&G/Administrador, e nunca no futuro", async () => {

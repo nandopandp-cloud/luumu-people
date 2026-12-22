@@ -23,7 +23,7 @@ import { accessibleUsersCondition, dbScopeResolver } from "@/server/authz/resolv
 import * as s from "@/server/db/schema";
 import { withTenant, type Tx } from "@/server/db/tenant";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http/errors";
-import type { VacationCancelInput, VacationDecisionInput, VacationRecordInput, VacationRequestInput, VacationSettingsInput } from "./schemas";
+import type { VacationCancelInput, VacationDecisionInput, VacationHireDateInput, VacationRecordInput, VacationRequestInput, VacationSettingsInput } from "./schemas";
 
 /**
  * Controle de férias (docs/vacations.md).
@@ -31,7 +31,10 @@ import type { VacationCancelInput, VacationDecisionInput, VacationRecordInput, V
  *  - PEDIR: só a própria pessoa, com 12 meses de casa e saldo (regras em src/lib/vacations.ts).
  *  - APROVAR/RECUSAR: a gestão DIRETA atual (vacation.approve) ou o G&G/Administrador
  *    (vacation.manage na empresa toda). Nunca as próprias férias.
- *  - LANÇAR (histórico ou férias acertadas): vacation.manage na empresa toda, nunca para si.
+ *  - LANÇAR (histórico ou férias acertadas): a gestão DIRETA atual ou o G&G/Administrador
+ *    (vacation.manage na empresa toda), nunca para si.
+ *  - DATA DE ADMISSÃO (base dos períodos): a gestão direta informa quando está em branco;
+ *    o G&G corrige a qualquer tempo, desde que não haja férias lançadas. Nunca a própria.
  *  - CANCELAR: a pessoa, enquanto o pedido está em análise; quem decide, antes do início;
  *    o G&G a qualquer tempo (correção).
  * Fora do escopo → 404 (não revela existência).
@@ -62,7 +65,13 @@ function decides(actor: AuthenticatedActor, userId: string, reports: Set<string>
   return reports.has(userId) || hasTenantWide(actor, "vacation.manage");
 }
 
-const canRecordFor = (actor: AuthenticatedActor, userId: string) => userId !== actor.userId && hasTenantWide(actor, "vacation.manage");
+const canRecordFor = (actor: AuthenticatedActor, userId: string, reports: Set<string>) => decides(actor, userId, reports);
+
+/** Informar a admissão: gestão direta só quando está em branco; G&G sempre (sem férias lançadas). */
+function canSetHireDate(actor: AuthenticatedActor, userId: string, reports: Set<string>, hireDate: string | null) {
+  if (userId === actor.userId) return false;
+  return hasTenantWide(actor, "vacation.manage") || (reports.has(userId) && !hireDate);
+}
 
 /* ----------------------------------------------------------------- leitura */
 
@@ -202,7 +211,10 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
       requests: entries.map((e) => toView(e, periods, today, actor, reports)),
       isSelf,
       canRequest: isSelf && applicable && debit !== null,
-      canRecord: applicable && canRecordFor(actor, userId),
+      canRecord: applicable && canRecordFor(actor, userId, reports),
+      /** Sem data de admissão não há períodos: a gestão direta (ou o G&G) informa. */
+      missingHireDate: !person.hireDate,
+      canSetHireDate: canSetHireDate(actor, userId, reports, person.hireDate) && !entries.some((e) => e.status === "pending" || e.status === "approved"),
     };
   });
 }
@@ -407,11 +419,11 @@ export async function recordVacation(actor: AuthenticatedActor, input: VacationR
   return withTenant(actor, async (tx) => {
     if (input.userId === actor.userId) {
       await loadPerson(tx, actor.userId);
-      throw forbidden("Suas férias são lançadas por outra pessoa do time de Gente & Gestão.");
+      throw forbidden("Suas férias são lançadas pela sua gestão ou pelo time de Gente & Gestão.");
     }
-    if (!hasTenantWide(actor, "vacation.manage")) {
+    if (!canRecordFor(actor, input.userId, await directReports(tx, actor))) {
       await assertCanRead(tx, actor, input.userId);
-      throw forbidden("Só o time de Gente & Gestão lança férias.");
+      throw forbidden("Só a gestão direta ou o time de Gente & Gestão lança férias.");
     }
     const person = await loadPerson(tx, input.userId);
     if (!isApplicable(person)) throw badRequest("O contrato desta pessoa não tem férias controladas na plataforma.");
@@ -515,5 +527,40 @@ export async function updateVacationSettings(actor: AuthenticatedActor, input: V
       requestId: meta.requestId,
     });
     return { trackingSince: input.trackingSince };
+  });
+}
+
+/**
+ * Data de admissão, base dos períodos aquisitivos. A gestão direta informa quando está em
+ * branco; o G&G corrige a qualquer tempo. Com férias lançadas ou em análise, não muda: os
+ * lançamentos apontam o período da data atual.
+ */
+export async function setHireDate(actor: AuthenticatedActor, userId: string, input: VacationHireDateInput, meta: Meta) {
+  if (input.hireDate > todayInBrazil()) throw badRequest("A data de admissão não pode ser uma data futura.");
+  return withTenant(actor, async (tx) => {
+    await assertCanRead(tx, actor, userId);
+    if (userId === actor.userId) throw forbidden("Sua data de admissão é informada pela sua gestão ou pelo time de Gente & Gestão.");
+    const person = await loadPerson(tx, userId);
+    if (!canSetHireDate(actor, userId, await directReports(tx, actor), person.hireDate)) {
+      throw forbidden(person.hireDate ? "A data de admissão já foi informada. Para corrigir, fale com o time de Gente & Gestão." : "Só a gestão direta ou o time de Gente & Gestão informa a data de admissão.");
+    }
+    if (person.hireDate === input.hireDate) return { hireDate: input.hireDate };
+    const entries = activeEntries(await loadEntries(tx, sql`v.user_id = ${userId}`));
+    if (entries.length) throw conflict("Esta pessoa já tem férias lançadas ou em análise pela data de admissão atual. Cancele esses lançamentos antes de mudar a data.");
+    const [profile] = await tx.select({ userId: s.employeeProfiles.userId }).from(s.employeeProfiles).where(eq(s.employeeProfiles.userId, userId));
+    if (profile) await tx.update(s.employeeProfiles).set({ hireDate: input.hireDate, updatedAt: new Date() }).where(eq(s.employeeProfiles.userId, userId));
+    else await tx.insert(s.employeeProfiles).values({ userId, tenantId: actor.tenantId, hireDate: input.hireDate });
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "people.updated",
+      resourceType: "user",
+      resourceId: userId,
+      metadata: { fields: ["hireDate"], via: "vacations" },
+      ipAddress: meta.ip,
+      userAgent: meta.userAgent,
+      requestId: meta.requestId,
+    });
+    return { hireDate: input.hireDate };
   });
 }

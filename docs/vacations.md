@@ -39,7 +39,9 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 1. **Pedir (colaborador, `/ferias`).** Só depois de 12 meses de empresa e com gestor(a) cadastrado(a). O pedido debita o período **mais antigo com saldo** (vencidos primeiro) e nasce **em análise**. O formulário mostra as regras ao vivo (retorno, saldo depois, aviso de "termina depois do prazo").
 2. **Decidir (gestão direta).** Quem aprova ou recusa é a gestão **direta atual** da pessoa (`manager_relationships`), com `vacation.approve`. G&G e Administrador (`vacation.manage` na empresa toda) também decidem, para cobrir ausências. A gestão indireta acompanha, mas não decide. Ninguém decide as próprias férias.
 3. **Cancelar.** A pessoa cancela o próprio pedido enquanto está em análise; quem decide cancela férias aprovadas antes do início; o G&G cancela a qualquer tempo (correção). Os dias voltam ao saldo.
-4. **Lançar (G&G, `/gestao/ferias/[userId]`).** Para migrar o histórico da planilha ou registrar férias acertadas fora da plataforma: escolhe o período aquisitivo, e o lançamento entra **aprovado** em nome de quem lançou. Só valem datas, saldo e sobreposição (o histórico pode não seguir as regras de pedido). Nunca para si.
+4. **Lançar (gestão direta ou G&G, `/gestao/ferias/[userId]`).** Para migrar o histórico da planilha ou registrar férias acertadas fora da plataforma: escolhe o período aquisitivo, e o lançamento entra **aprovado** em nome de quem lançou. Só valem datas, saldo e sobreposição (o histórico pode não seguir as regras de pedido). A gestão indireta não lança. Nunca para si.
+
+**Data de admissão.** É a base de tudo, e pode estar **em branco**: na importação real (dez/2026) as datas vieram com a data do cadastro e foram apagadas para a gestão informar a verdadeira. Sem ela, a pessoa aparece como "Sem data de admissão" (filtro e aviso em Gestão → Férias) e não tem períodos. A **gestão direta** informa uma única vez, na tela da pessoa; depois disso só o **G&G/Administrador** corrige (aqui ou na edição do colaborador). Com férias lançadas ou em análise, a data não muda, nem pelo G&G, porque cada lançamento aponta o período aquisitivo da admissão atual: cancele os lançamentos antes. A pessoa não informa a própria. Auditado como `people.updated` (`fields: ["hireDate"]`).
 
 ## Quem vê o quê
 
@@ -50,6 +52,8 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 | Editor | `vacation.read` na empresa toda, **sem decidir nem lançar** (decisão de produto de dez/2026: exceção à regra "Editor não vê dados de pessoas") |
 | G&G / People, Administrador | `vacation.read`, `vacation.approve`, `vacation.manage` na empresa toda |
 
+Gestão (`vacation.approve`) decide, lança o histórico e informa a admissão em branco **somente** de quem tem nela a gestão direta atual.
+
 Fora do escopo, 404. Na gestão (`/gestao/ferias`): indicadores (vencidas, a vencer, pedidos em análise, em férias agora), abas **Pessoas** (busca e filtros por situação), **Pedidos em análise** e **Mapa de férias** (ano a ano, aprovadas e em análise).
 
 ## Garantias no banco (0047)
@@ -57,7 +61,7 @@ Fora do escopo, 404. Na gestão (`/gestao/ferias`): indicadores (vencidas, a ven
 - RLS por tenant; pedidos e lançamentos só em nome de quem está logado (`requested_by`).
 - Ciclo fechado por trigger (`app.vacation_requests_guard`): `pending → approved | rejected | cancelled`, `approved → cancelled`; recusado e cancelado são finais; a decisão gravada não muda; decisão e cancelamento só em nome próprio.
 - Nenhuma parte pendente ou aprovada se sobrepõe a outra da mesma pessoa (checagem serializada por pessoa).
-- CHECKs: 1–30 dias, abono 0–10, `end_date = start_date + days - 1`, ninguém decide as próprias férias, lançamento do G&G nasce aprovado.
+- CHECKs: 1–30 dias, abono 0–10, `end_date = start_date + days - 1`, ninguém decide as próprias férias, lançamento nasce aprovado.
 - Sem `DELETE`: o histórico não se apaga. Auditoria: `vacation.requested`, `vacation.recorded`, `vacation.approved`, `vacation.rejected`, `vacation.cancelled`.
 
 ## Próximos passos

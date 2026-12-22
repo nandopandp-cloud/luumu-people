@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Avatar } from "@/design-system/components/avatar";
 import { Skeleton } from "@/design-system/components/feedback";
 import { Breadcrumb } from "@/design-system/components/navigation";
-import { RecordVacationButton } from "@/features/vacations/actions";
+import { HireDateButton, RecordVacationButton } from "@/features/vacations/actions";
 import { brDate } from "@/features/vacations/labels";
 import { VacationOverviewView } from "@/features/vacations/overview";
 import { requirePermission } from "@/server/dal";
@@ -48,7 +48,15 @@ async function Person({ params }: { params: PageProps<"/gestao/ferias/[userId]">
       </header>
       <VacationOverviewView
         overview={overview}
-        actions={overview.canRecord ? <RecordVacationButton userId={person.id} personName={person.name} periods={overview.periods} entries={overview.entries} today={overview.today} /> : null}
+        setup={overview.canSetHireDate ? <HireDateButton userId={person.id} personName={person.name} value={null} today={overview.today} /> : null}
+        actions={
+          overview.canRecord || overview.canSetHireDate ? (
+            <>
+              {overview.canRecord ? <RecordVacationButton userId={person.id} personName={person.name} periods={overview.periods} entries={overview.entries} today={overview.today} /> : null}
+              {overview.canSetHireDate && person.hireDate ? <HireDateButton userId={person.id} personName={person.name} value={person.hireDate} today={overview.today} /> : null}
+            </>
+          ) : null
+        }
       />
     </div>
   );
