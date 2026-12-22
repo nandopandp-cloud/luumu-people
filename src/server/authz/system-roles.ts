@@ -71,9 +71,9 @@ export const SYSTEM_ROLES: readonly SystemRole[] = [
   {
     key: "editor",
     name: "Editor",
-    description: "Cria e publica cursos, trilhas, biblioteca e comunicados. De dados de pessoas, só acompanha o controle de férias (sem aprovar).",
+    description: "Cria e publica cursos, trilhas, biblioteca e comunicados. Sem acesso a dados de pessoas.",
     defaultScope: "TENANT",
-    permissions: ["management.access", ...contentPermissions, "vacation.read"],
+    permissions: ["management.access", ...contentPermissions],
   },
   {
     key: "people",

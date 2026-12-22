@@ -4,12 +4,13 @@ import { Skeleton } from "@/design-system/components/feedback";
 import { PageHero } from "@/features/page/page-hero";
 import { RequestVacationButton } from "@/features/vacations/actions";
 import { VacationOverviewView } from "@/features/vacations/overview";
+import { VacationMap } from "@/features/vacations/team";
 import { requireActor } from "@/server/dal";
-import { getVacationOverview } from "@/server/modules/vacations/service";
+import { getVacationOverview, listPeerVacations } from "@/server/modules/vacations/service";
 
 export const metadata: Metadata = { title: "Férias" };
 
-/** Minhas férias: quando posso pedir, saldo, prazos, pedidos e histórico. */
+/** Minhas férias: quando posso pedir, saldo, prazos, pedidos e histórico; e as datas da minha área. */
 export default function VacationsPage() {
   return (
     <>
@@ -23,15 +24,27 @@ export default function VacationsPage() {
 
 async function Content() {
   const actor = await requireActor();
-  const overview = await getVacationOverview(actor);
+  const [overview, peers] = await Promise.all([getVacationOverview(actor), listPeerVacations(actor)]);
   return (
-    <VacationOverviewView
-      overview={overview}
-      actions={
-        overview.canRequest && overview.debitPeriod ? (
-          <RequestVacationButton period={overview.debitPeriod} entries={overview.entries} today={overview.today} managerName={overview.manager?.name ?? null} />
-        ) : null
-      }
-    />
+    <div className="space-y-6">
+      <VacationOverviewView
+        overview={overview}
+        actions={
+          overview.canRequest && overview.debitPeriod ? (
+            <RequestVacationButton period={overview.debitPeriod} entries={overview.entries} today={overview.today} managerName={overview.manager?.name ?? null} />
+          ) : null
+        }
+      />
+      {peers.orgUnit && peers.members.length ? (
+        <VacationMap
+          members={peers.members}
+          entries={peers.entries}
+          today={peers.today}
+          title={`Férias da área ${peers.orgUnit}`}
+          description="Férias aprovadas dos colegas da sua área, para combinar as ausências do time."
+          showPending={false}
+        />
+      ) : null}
+    </div>
   );
 }

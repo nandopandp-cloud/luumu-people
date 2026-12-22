@@ -34,10 +34,6 @@ export type VacationDecisionInput = z.infer<typeof vacationDecisionSchema>;
 export const vacationCancelSchema = z.strictObject({ note });
 export type VacationCancelInput = z.infer<typeof vacationCancelSchema>;
 
-/** Início do controle de férias na plataforma (configuração da empresa). */
-export const vacationSettingsSchema = z.strictObject({ trackingSince: isoDate });
-export type VacationSettingsInput = z.infer<typeof vacationSettingsSchema>;
-
 /** Data de admissão informada pela gestão direta (quando em branco) ou pelo G&G. */
 export const vacationHireDateSchema = z.strictObject({ hireDate: isoDate });
 export type VacationHireDateInput = z.infer<typeof vacationHireDateSchema>;

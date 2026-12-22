@@ -29,7 +29,7 @@ Os alvos possíveis são `tenant`, `user`, `orgUnit` e `ownTeam`. O resolvedor c
 | `content.*`, `comms.*` | cursos, trilhas, biblioteca, comunicados | **não** dá acesso a dados de pessoas |
 | `people.*`, `org.*` | diretório, dados pessoais, estrutura | dados profissionais ≠ dados pessoais (`people.profile.read_full`) |
 | `learning.*`, `development.*` | progresso, PDI | sempre com escopo |
-| `vacation.*` | acompanhar, aprovar (gestão direta) e lançar férias | `vacation.read` é a única permissão de pessoas do Editor (decisão de produto) |
+| `vacation.*` | acompanhar, aprovar (gestão direta) e lançar férias | sem escopo de área: o time é a cadeia de gestão (TEAM_TREE) |
 | `survey.*` | criar, lançar, ler resultados **agregados** | não existe leitura individual de pesquisa anônima |
 | `reports.*`, `access.*`, `tenant.*`, `audit.read` | relatórios, papéis, configurações | |
 
@@ -45,7 +45,7 @@ Capacidades sobre os **próprios** dados (perfil, cursos, responder pesquisas, a
 |---|---|---|
 | Colaborador | SELF | nenhum acesso de gestão |
 | Gestor | TEAM_TREE | diretório da equipe, aprendizagem, desenvolvimento, férias (aprova só a equipe direta), resultados agregados |
-| Editor | TENANT | `content.*` + `comms.*` + `vacation.read` (só acompanha férias) |
+| Editor | TENANT | `content.*` + `comms.*` |
 | G&G / People | TENANT | pessoas, estrutura, aprendizagem, desenvolvimento, férias, pesquisas, relatórios |
 | Administrador | TENANT | todas as permissões do catálogo |
 
@@ -70,6 +70,6 @@ A navegação de gestão é filtrada por permissão (`nav-config.ts`). Isso é s
 
 **Pesquisas (`/gestao/pesquisas`).** A lista e os indicadores aparecem para quem tem `survey.design`, `survey.launch` ou `survey.results.read_aggregate`; rascunhos, só para quem desenha ou lança (empresa toda). O **eNPS médio** usa apenas resultados agregados já liberados pelo cofre (≥ k) e só aparece para `survey.results.read_aggregate` com escopo da empresa. Respostas de pesquisas **identificadas** (por pessoa) só com `survey.identified.read` na empresa toda (papel G&G); pesquisa anônima nunca tem leitura individual. **Lançar e agendar** (com público por uma ou mais áreas) exige `survey.launch` na empresa toda. **Exportar participação** exige `reports.export` na empresa toda e nunca inclui respostas.
 
-**Férias (`/ferias`, `/gestao/ferias`).** Cada pessoa vê e pede as próprias férias (capacidade de titular, depois de 12 meses de empresa). `vacation.read` no escopo acompanha saldos, prazos e o histórico; **decidir** exige `vacation.approve` **e** ser a gestão direta atual da pessoa — a gestão indireta (TEAM_TREE) só acompanha. A gestão direta também lança o histórico de quem lidera e informa a data de admissão quando está em branco (uma vez; depois só o G&G corrige). `vacation.manage` (G&G e Administrador, empresa toda) também decide, cancela, lança o histórico, corrige a admissão e define o início do controle. Ninguém decide nem lança as próprias férias (também garantido no banco). O Editor recebeu `vacation.read` por decisão de produto (dez/2026): acompanha, sem decidir nem lançar. Detalhes em [vacations.md](vacations.md).
+**Férias (`/ferias`, `/gestao/ferias`).** Cada pessoa vê e pede as próprias férias (capacidade de titular, depois de 12 meses de empresa). `vacation.read` no escopo acompanha saldos, prazos e o histórico; **decidir** exige `vacation.approve` **e** ser a gestão direta atual da pessoa — a gestão indireta (TEAM_TREE) só acompanha. A gestão direta também lança o histórico de quem lidera e informa a data de admissão quando está em branco (uma vez; depois só o G&G corrige). `vacation.manage` (G&G e Administrador, empresa toda) também decide, cancela, lança o histórico e corrige a admissão. Ninguém decide nem lança as próprias férias (também garantido no banco). O Editor não tem `vacation.*` (a exceção de dez/2026 foi removida). Fora de qualquer permissão, toda pessoa vê no **mapa da área** só as datas das férias aprovadas dos colegas da mesma área (capacidade de quem pertence à área, como o cartão de Amigos). Detalhes em [vacations.md](vacations.md).
 
 **Cargos de produto.** Product Owner e Product Manager entram na lista fixa de cargos com os níveis Júnior, Pleno e Sênior (`POSITION_LEVELS` em `src/lib/job-catalog.ts`); cadastro e edição recusam outro nível para esses cargos.

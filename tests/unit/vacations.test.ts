@@ -14,13 +14,13 @@ describe("férias — datas e períodos", () => {
   });
 
   it("monta os períodos aquisitivo e concessivo a partir da admissão", () => {
-    const [first, second] = acquisitionPeriods("2024-06-20", "2025-08-01", [], "2000-01-01");
+    const [first, second] = acquisitionPeriods("2024-06-20", "2025-08-01", []);
     expect(first).toMatchObject({ start: "2024-06-20", end: "2025-06-19", acquiredOn: "2025-06-20", concessionEnd: "2026-06-19", remainingDays: 30, status: "available" });
     expect(second).toMatchObject({ start: "2025-06-20", status: "accruing" });
   });
 
   it("menos de 12 meses de casa: só o período em aquisição, sem nada a debitar", () => {
-    const periods = acquisitionPeriods("2026-03-02", "2026-12-22", [], "2000-01-01");
+    const periods = acquisitionPeriods("2026-03-02", "2026-12-22", []);
     expect(periods.map((p) => p.status)).toEqual(["accruing"]);
     expect(periodToDebit(periods)).toBeNull();
   });
@@ -29,7 +29,7 @@ describe("férias — datas e períodos", () => {
     const today = "2026-12-22";
     // Admissão 2023-03-01: P1 e P2 com concessivo encerrado e sem gozo (vencidos); P3 vence em 28/02/2027 e o último
     // início possível (30/01/2027) está a menos de 60 dias (a vencer); P4 em aquisição.
-    const periods = acquisitionPeriods("2023-03-01", today, [], "2024-01-01");
+    const periods = acquisitionPeriods("2023-03-01", today, []);
     expect(periods.map((p) => [p.start, p.status])).toEqual([
       ["2023-03-01", "expired"],
       ["2024-03-01", "expired"],
@@ -39,31 +39,33 @@ describe("férias — datas e períodos", () => {
     expect(overallStatus(periods)).toBe("expired");
     expect(periodToDebit(periods)!.start).toBe("2023-03-01");
 
-    const done = acquisitionPeriods("2024-03-01", today, [entry({ acquisitionStart: "2024-03-01", startDate: "2025-04-07", days: 30 })], "2024-01-01");
+    const done = acquisitionPeriods("2024-03-01", today, [entry({ acquisitionStart: "2024-03-01", startDate: "2025-04-07", days: 30 })]);
     expect(done[0]).toMatchObject({ status: "completed", takenDays: 30, remainingDays: 0 });
 
-    const scheduled = acquisitionPeriods("2024-03-01", today, [entry({ acquisitionStart: "2024-03-01", startDate: "2027-01-04", days: 30 })], "2024-01-01");
+    const scheduled = acquisitionPeriods("2024-03-01", today, [entry({ acquisitionStart: "2024-03-01", startDate: "2027-01-04", days: 30 })]);
     expect(scheduled[0]).toMatchObject({ status: "scheduled", scheduledDays: 30 });
 
-    const expiring = acquisitionPeriods("2025-02-01", today, [], "2024-01-01");
+    const expiring = acquisitionPeriods("2025-02-01", today, []);
     expect(expiring[0]).toMatchObject({ concessionEnd: "2027-01-31", latestStart: "2027-01-02", status: "expiring" });
   });
 
-  it("períodos encerrados antes do início do controle não aparecem, salvo com lançamentos", () => {
-    expect(acquisitionPeriods("2015-03-02", "2026-12-22", [], "2026-01-01").map((p) => p.start)).toEqual(["2024-03-02", "2025-03-02", "2026-03-02"]);
-    const withHistory = acquisitionPeriods("2015-03-02", "2026-12-22", [entry({ acquisitionStart: "2020-03-02", startDate: "2021-05-03", days: 30 })], "2026-01-01");
-    expect(withHistory.map((p) => p.start)).toContain("2020-03-02");
+  it("histórico completo: todos os períodos desde a admissão, antigos sem lançamento ficam vencidos", () => {
+    const periods = acquisitionPeriods("2015-03-02", "2026-12-22", []);
+    expect(periods.map((p) => p.start.slice(0, 4))).toEqual(["2015", "2016", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026"]);
+    expect(periods.slice(0, 10).every((p) => p.status === "expired")).toBe(true);
+    const withHistory = acquisitionPeriods("2015-03-02", "2026-12-22", [entry({ acquisitionStart: "2015-03-02", startDate: "2016-05-02", days: 30 })]);
+    expect(withHistory[0]).toMatchObject({ status: "completed", remainingDays: 0 });
   });
 
   it("saldo considera o que está em análise e o abono", () => {
-    const [period] = acquisitionPeriods("2024-03-01", "2025-06-01", [entry({ acquisitionStart: "2024-03-01", startDate: "2025-07-07", days: 15, abonoDays: 10, status: "pending" })], "2000-01-01");
+    const [period] = acquisitionPeriods("2024-03-01", "2025-06-01", [entry({ acquisitionStart: "2024-03-01", startDate: "2025-07-07", days: 15, abonoDays: 10, status: "pending" })]);
     expect(period).toMatchObject({ remainingDays: 30, pendingDays: 25, availableDays: 5 });
   });
 });
 
 describe("férias — validação do pedido", () => {
   const today = "2026-01-05";
-  const [period] = acquisitionPeriods("2024-06-03", today, [], "2000-01-01");
+  const [period] = acquisitionPeriods("2024-06-03", today, []);
   const ctx = { period: period!, periodEntries: [], personEntries: [], today, mode: "request" as const };
   const monday = "2026-03-02";
 
@@ -85,7 +87,7 @@ describe("férias — validação do pedido", () => {
     expect(validateVacation({ startDate: monday, days: 27, abonoDays: 0 }, ctx)).toMatch(/Sobrariam 3 dias/);
 
     const two = [entry({ acquisitionStart: period!.start, startDate: "2025-08-04", days: 8 }), entry({ acquisitionStart: period!.start, startDate: "2025-09-01", days: 8 })];
-    const [withTwo] = acquisitionPeriods("2024-06-03", today, two, "2000-01-01");
+    const [withTwo] = acquisitionPeriods("2024-06-03", today, two);
     const ctxTwo = { ...ctx, period: withTwo!, periodEntries: two, personEntries: two };
     expect(validateVacation({ startDate: monday, days: 10, abonoDays: 0 }, ctxTwo)).toMatch(/última parte/);
     expect(validateVacation({ startDate: monday, days: 14, abonoDays: 0 }, ctxTwo)).toBeNull();
@@ -98,7 +100,7 @@ describe("férias — validação do pedido", () => {
   });
 
   it("pedido antes de completar 12 meses é recusado; lançamento do G&G segue regras mínimas", () => {
-    const [accruing] = acquisitionPeriods("2025-06-03", today, [], "2000-01-01");
+    const [accruing] = acquisitionPeriods("2025-06-03", today, []);
     expect(validateVacation({ startDate: monday, days: 30, abonoDays: 0 }, { ...ctx, period: accruing! })).toMatch(/a partir de 03\/06\/2026/);
     // Histórico: sexta-feira, parte de 2 dias e sem antecedência são aceitos.
     expect(validateVacation({ startDate: "2025-10-03", days: 2, abonoDays: 0 }, { ...ctx, mode: "record" })).toBeNull();

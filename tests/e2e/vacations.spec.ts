@@ -6,14 +6,10 @@ const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00
 const monday = (iso: string) => addDays(iso, (8 - new Date(`${iso}T00:00:00Z`).getUTCDay()) % 7);
 const br = (iso: string) => iso.split("-").reverse().join("/");
 
-/** Abre o seletor, avança os meses até o alvo e escolhe o dia. */
+/** Digita a data no campo (o calendário continua disponível pelo ícone). */
 async function pickDate(page: Page, label: string, iso: string) {
   const dialog = page.getByRole("dialog", { name: "Solicitar férias" });
-  await dialog.getByLabel(label, { exact: true }).click();
-  const today = todayBR();
-  const months = (Number(iso.slice(0, 4)) - Number(today.slice(0, 4))) * 12 + Number(iso.slice(5, 7)) - Number(today.slice(5, 7));
-  for (let i = 0; i < months; i++) await page.getByRole("button", { name: "Próximo mês" }).click();
-  await page.locator(`[data-date="${iso}"]`).click();
+  await dialog.getByLabel(label, { exact: true }).fill(br(iso));
 }
 
 test.describe("Férias", () => {
@@ -27,6 +23,8 @@ test.describe("Férias", () => {
     await expect(page.getByRole("heading", { name: "Períodos aquisitivos" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Histórico de férias" })).toBeVisible();
     await expect(page.getByText("Carla Mendes, sua gestão direta.")).toBeVisible();
+    // Mapa da área: só as datas aprovadas dos colegas de Growth (sem saldo nem pedidos).
+    await expect(page.getByRole("heading", { name: /^Férias da área Growth em \d{4}$/ })).toBeVisible();
     await expectAccessible(page);
 
     await page.getByRole("button", { name: "Solicitar férias" }).click();
@@ -56,6 +54,9 @@ test.describe("Férias", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Férias" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Indicadores de férias" })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "Helena Duarte" }).getByText("Vencidas")).toBeVisible();
+    // As próprias férias junto com as do time (Growth e Plataforma, pela hierarquia).
+    await expect(page.getByRole("row").filter({ hasText: "Carla Mendes" }).getByText("Você")).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: "Lucas Ferreira" })).toBeVisible();
     await expectAccessible(page);
 
     await page.getByRole("link", { name: /Pedidos em análise/ }).click();
@@ -84,7 +85,7 @@ test.describe("Férias", () => {
   });
 
   test("colaborador sem papel de gestão não acessa o controle da equipe", async ({ page }) => {
-    // Tatiane não tem papel extra (o Gabriel vira Editor em outro spec — e o Editor acompanha férias).
+    // Tatiane não tem papel extra (nem o Editor acessa a gestão de férias).
     await signIn(page, "tatiane.rocha@aurora.example");
     await gotoHydrated(page, "/gestao/ferias");
     await expect(page.getByText("Esta área não está disponível para você")).toBeVisible();

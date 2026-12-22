@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import { Alert, Skeleton } from "@/design-system/components/feedback";
 import { LinkTabs } from "@/design-system/components/link-tabs";
 import { cn } from "@/design-system/cn";
-import { TrackingSinceButton } from "@/features/vacations/actions";
 import { PendingRequests, VacationMap, VacationTeamTable } from "@/features/vacations/team";
 import { requirePermission } from "@/server/dal";
 import { listTeamVacations } from "@/server/modules/vacations/service";
@@ -55,9 +54,8 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-h1 font-extrabold tracking-[-0.02em] text-neutral-900">Férias</h1>
-          <p className="mt-1 text-body text-neutral-600">{team.tenantWide ? "Saldos, prazos e pedidos de férias de toda a empresa." : "Saldos, prazos e pedidos de férias da sua equipe."}</p>
+          <p className="mt-1 text-body text-neutral-600">{team.tenantWide ? "Saldos, prazos e pedidos de férias de toda a empresa." : "Suas férias e as de quem está abaixo de você na gestão, em todas as áreas que você lidera."}</p>
         </div>
-        {team.canManage ? <TrackingSinceButton value={team.trackingSince} today={team.today} /> : null}
       </header>
       <section aria-label="Indicadores de férias" className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
         <Kpi label="Férias vencidas" value={team.kpis.expired} hint="pessoas com prazo encerrado" icon={CalendarX2} tone="bg-red-100 text-red-700" />

@@ -167,19 +167,13 @@ function buildPeriod(hireDate: string, index: number, today: string, entries: Va
 }
 
 /**
- * Períodos aquisitivos controlados, do mais antigo ao mais recente (o último é o
- * que está em aquisição). Entram os períodos ainda abertos no início do controle
- * (`trackingSince`: concessivo terminando nele ou depois) e qualquer período
- * mais antigo que tenha lançamentos. Antes disso, a empresa controlava fora da
- * plataforma: períodos sem registro não aparecem como vencidos.
+ * Períodos aquisitivos desde a admissão, do mais antigo ao mais recente (o último é
+ * o que está em aquisição). Histórico completo: períodos antigos sem lançamento
+ * aparecem como vencidos até a gestão lançar as férias já tiradas.
  */
-export function acquisitionPeriods(hireDate: string, today: string, entries: VacationEntry[], trackingSince: string): AcquisitionPeriod[] {
-  const withEntries = new Set(entries.filter(isActive).map((e) => e.acquisitionStart));
+export function acquisitionPeriods(hireDate: string, today: string, entries: VacationEntry[]): AcquisitionPeriod[] {
   const periods: AcquisitionPeriod[] = [];
-  for (let index = 0; addYears(hireDate, index) <= today; index++) {
-    const period = buildPeriod(hireDate, index, today, entries);
-    if (period.concessionEnd >= trackingSince || withEntries.has(period.start)) periods.push(period);
-  }
+  for (let index = 0; addYears(hireDate, index) <= today; index++) periods.push(buildPeriod(hireDate, index, today, entries));
   return periods;
 }
 

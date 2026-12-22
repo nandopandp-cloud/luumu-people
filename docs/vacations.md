@@ -32,7 +32,7 @@ Simplificações conscientes: não há calendário de feriados (a regra dos dois
 
 A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer > disponíveis > planejadas > concluídas > em aquisição). Nada disso é gravado.
 
-**Início do controle.** Períodos cujo prazo terminou antes do início do controle e sem lançamentos não aparecem (a empresa controlava fora da plataforma; mostrá-los como vencidos seria falso). O início fica em `organizations.settings.vacationsTrackingSince`; sem valor, é a data de criação da empresa. G&G e Administrador mudam em **Férias → Controle desde**.
+**Histórico completo.** Todos os períodos desde a admissão aparecem; não há "início do controle" (removido em dez/2026, a pedido do produto). Período antigo sem lançamento aparece como **vencido** até a gestão lançar as férias que a pessoa já tirou.
 
 ## Fluxos
 
@@ -47,10 +47,12 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 
 | Papel | Acesso |
 |---|---|
-| Colaborador | as próprias férias (`/ferias`) |
-| Gestor | `vacation.read` na árvore da equipe; `vacation.approve` (decide só a equipe direta) |
-| Editor | `vacation.read` na empresa toda, **sem decidir nem lançar** (decisão de produto de dez/2026: exceção à regra "Editor não vê dados de pessoas") |
+| Todas as pessoas | as próprias férias (`/ferias`) e, no **mapa da área**, as datas das férias **aprovadas** dos colegas da mesma área (lotação atual), inclusive a liderança lotada nela — sem saldo, vencidas, pedidos em análise, abono ou comentários |
+| Gestor | as próprias + `vacation.read` na **cadeia de gestão** abaixo dela (TEAM_TREE: liderados diretos e indiretos, em qualquer área — o time é a hierarquia, não a área); `vacation.approve` (decide só a equipe direta) |
+| Editor | como qualquer pessoa: papel de conteúdo, sem `vacation.*` (a exceção de dez/2026 foi removida) |
 | G&G / People, Administrador | `vacation.read`, `vacation.approve`, `vacation.manage` na empresa toda |
+
+Exemplo: a coordenação vê o próprio time; a gerência vê a coordenação e o time dela; a head vê gerência, coordenação e times — mesmo quando lidera mais de uma área (Produto e Design; Engenharia e Suporte). Ninguém vê a própria gestão nem lideranças do mesmo nível pela gestão de férias.
 
 Gestão (`vacation.approve`) decide, lança o histórico e informa a admissão em branco **somente** de quem tem nela a gestão direta atual.
 

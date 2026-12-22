@@ -15,13 +15,24 @@ test.describe("Design system", () => {
     await expect(page.getByRole("button", { name: "Remover Comunicação" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Remover Liderança" })).toHaveCount(0);
 
-    // Date picker: abre, anda um dia com a seta e confirma com Enter.
-    await page.getByLabel("Data de início").click();
+    // Date picker: clicar no campo abre o calendário; seta para baixo entra na grade,
+    // anda um dia com a seta e confirma com Enter.
+    const date = page.getByLabel("Data de início");
+    await date.click();
     await expect(page.getByRole("grid")).toBeVisible();
     await expectAccessible(page);
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
-    await expect(page.getByLabel("Data de início")).toContainText("13/03/2026");
+    await expect(date).toHaveValue("13/03/2026");
+    // Também aceita digitar (com máscara); data inexistente fica inválida e volta ao valor ao sair.
+    await date.fill("");
+    await date.pressSequentially("01042026");
+    await expect(date).toHaveValue("01/04/2026");
+    await date.fill("31/02/2026");
+    await expect(date).toHaveAttribute("aria-invalid", "true");
+    await page.keyboard.press("Tab");
+    await expect(date).toHaveValue("01/04/2026");
 
     // Toast anunciado.
     await page.getByRole("button", { name: "Toast de sucesso" }).click();

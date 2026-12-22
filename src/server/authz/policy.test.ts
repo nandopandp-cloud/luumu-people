@@ -63,13 +63,11 @@ describe("catálogo de permissões", () => {
 
   it("Editor não possui permissões de dados de pessoas, pesquisas ou relatórios", () => {
     const editor = SYSTEM_ROLES.find((r) => r.key === "editor")!;
-    const leaked = editor.permissions.filter((p) => /^(people|survey|reports|development|learning|access|tenant|audit)\./.test(p));
+    const leaked = editor.permissions.filter((p) => /^(people|survey|reports|development|learning|access|tenant|audit|vacation)\./.test(p));
     expect(leaked).toEqual([]);
   });
 
-  it("Editor só acompanha férias (decisão de produto): não aprova nem lança", () => {
-    const editor = SYSTEM_ROLES.find((r) => r.key === "editor")!;
-    expect(editor.permissions.filter((p) => p.startsWith("vacation."))).toEqual(["vacation.read"]);
+  it("Gestor acompanha e aprova férias da equipe, sem lançar para a empresa toda", () => {
     const manager = SYSTEM_ROLES.find((r) => r.key === "manager")!;
     expect(manager.permissions).toEqual(expect.arrayContaining(["vacation.read", "vacation.approve"]));
     expect(manager.permissions).not.toContain("vacation.manage");

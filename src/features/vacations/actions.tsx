@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarCheck, CalendarPlus, Check, History, Settings2, X } from "lucide-react";
+import { CalendarCheck, CalendarPlus, Check, History, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { Button } from "@/design-system/components/button";
@@ -361,39 +361,6 @@ export function CancelVacationButton({ request, label = "Cancelar" }: { request:
         <p className="text-body-sm text-neutral-600">Os dias voltam para o saldo. O cancelamento fica no histórico.</p>
         <Field label="Motivo (opcional)">{({ id }) => <Textarea id={id} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} rows={2} emoji={false} />}</Field>
         <Footer pending={pending} onCancel={() => setOpen(false)} label="Cancelar férias" tone="destructive" />
-      </form>
-    </Modal>
-  );
-}
-
-/** Início do controle (G&G/Administrador): períodos encerrados antes dele não contam como vencidos. */
-export function TrackingSinceButton({ value, today }: { value: string; today: string }) {
-  const [open, setOpen] = useState(false);
-  const [date, setDate] = useState<string | null>(value);
-  const { error, pending, submit } = useSubmit(() => setOpen(false));
-  return (
-    <Modal
-      open={open}
-      onOpenChange={setOpen}
-      title="Início do controle de férias"
-      description="Desde quando a empresa controla as férias na plataforma. Períodos cujo prazo terminou antes desta data e não têm lançamentos não aparecem como vencidos."
-      trigger={
-        <Button variant="ghost" size="sm">
-          <Settings2 aria-hidden /> Controle desde {brDate(value)}
-        </Button>
-      }
-    >
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!date) return;
-          submit(() => api("/api/v1/vacations/settings", { method: "PATCH", body: { trackingSince: date } }), "Início do controle atualizado.");
-        }}
-      >
-        {error ? <Alert tone="error" title={error} /> : null}
-        <Field label="Controle desde">{({ id }) => <DatePicker id={id} value={date} onChange={setDate} max={today} />}</Field>
-        <Footer pending={pending} onCancel={() => setOpen(false)} label="Salvar" disabled={!date} />
       </form>
     </Modal>
   );

@@ -129,7 +129,14 @@ export function VacationTeamTable({ members, today, initialFilter = "todos" }: {
                     <span className="flex items-center gap-3">
                       <Avatar name={m.name} src={m.image} size="sm" />
                       <span className="min-w-0">
-                        <span className="block font-semibold text-neutral-900">{m.name}</span>
+                        <span className="block font-semibold text-neutral-900">
+                          {m.name}
+                          {m.isSelf ? (
+                            <Badge tone="purple" className="ml-2 align-middle">
+                              Você
+                            </Badge>
+                          ) : null}
+                        </span>
                         <span className="block text-caption text-neutral-600">{[m.position, m.orgUnit].filter(Boolean).join(" · ") || "—"}</span>
                       </span>
                     </span>
@@ -233,7 +240,25 @@ const dayIndex = (iso: string, year: number) => Math.round((Date.parse(`${iso}T0
  * faixa por parte de férias. Aprovadas em verde, em análise em amarelo
  * tracejado — e cada faixa tem o texto completo para leitores de tela.
  */
-export function VacationMap({ members, entries, today }: { members: TeamVacationMember[]; entries: TeamVacationEntry[]; today: string }) {
+type MapMember = Pick<TeamVacationMember, "id" | "name"> & { applicable?: boolean };
+type MapEntry = Pick<TeamVacationEntry, "id" | "userId" | "startDate" | "endDate" | "days" | "status">;
+
+/** Mapa anual (quem sai quando). Recebe só o necessário: a visão dos colegas não leva saldo nem pedidos. */
+export function VacationMap({
+  members,
+  entries,
+  today,
+  title,
+  description = "Quem sai quando: ajuda a evitar que a equipe toda fique fora ao mesmo tempo.",
+  showPending = true,
+}: {
+  members: MapMember[];
+  entries: MapEntry[];
+  today: string;
+  title?: string;
+  description?: string;
+  showPending?: boolean;
+}) {
   const currentYear = Number(today.slice(0, 4));
   const years = [currentYear - 1, currentYear, currentYear + 1];
   const [year, setYear] = useState(currentYear);
@@ -243,15 +268,15 @@ export function VacationMap({ members, entries, today }: { members: TeamVacation
   const from = `${year}-01-01`;
   const to = `${year}-12-31`;
   const inYear = entries.filter((e) => e.startDate <= to && e.endDate >= from);
-  const byUser = new Map<string, TeamVacationEntry[]>();
+  const byUser = new Map<string, MapEntry[]>();
   for (const e of inYear) byUser.set(e.userId, [...(byUser.get(e.userId) ?? []), e]);
   const q = normalize(query.trim());
-  const rows = members.filter((m) => m.applicable && (!onlyWithVacation || byUser.has(m.id)) && (!q || normalize(m.name).includes(q)));
+  const rows = members.filter((m) => m.applicable !== false && (!onlyWithVacation || byUser.has(m.id)) && (!q || normalize(m.name).includes(q)));
   const todayLeft = today.startsWith(String(year)) ? (dayIndex(today, year) / length) * 100 : null;
 
   return (
     <Card className="p-5 sm:p-6">
-      <CardHeader title={`Mapa de férias de ${year}`} description="Quem sai quando: ajuda a evitar que a equipe toda fique fora ao mesmo tempo." />
+      <CardHeader title={title ? `${title} em ${year}` : `Mapa de férias de ${year}`} description={description} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Select aria-label="Ano" className="w-32" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
           {years.map((y) => (
@@ -271,9 +296,11 @@ export function VacationMap({ members, entries, today }: { members: TeamVacation
           <span className="flex items-center gap-1.5">
             <span aria-hidden className="h-2.5 w-5 rounded-full bg-green-500" /> {REQUEST_STATUS.approved.label}
           </span>
-          <span className="flex items-center gap-1.5">
-            <span aria-hidden className="h-2.5 w-5 rounded-full border-2 border-dashed border-orange-500 bg-yellow-100" /> {REQUEST_STATUS.pending.label}
-          </span>
+          {showPending ? (
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden className="h-2.5 w-5 rounded-full border-2 border-dashed border-orange-500 bg-yellow-100" /> {REQUEST_STATUS.pending.label}
+            </span>
+          ) : null}
         </span>
       </div>
       {rows.length === 0 ? (

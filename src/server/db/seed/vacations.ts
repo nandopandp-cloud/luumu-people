@@ -1,4 +1,3 @@
-import { eq, sql } from "drizzle-orm";
 import { acquisitionPeriods, addDays, endDateOf, todayInBrazil, weekday } from "@/lib/vacations";
 import type { Database } from "../client";
 import * as s from "../schema";
@@ -6,7 +5,7 @@ import type { SeedOrganization } from "./data";
 
 /**
  * Férias de EXEMPLO (só a Aurora), relativas à data de hoje para o demo mostrar
- * sempre todas as situações. O controle começa em 1º de janeiro de dois anos atrás.
+ * sempre todas as situações. Histórico completo, desde a admissão de cada pessoa.
  *  - períodos anteriores ao atual: gozados (lançamentos do G&G), exceto os da
  *    Helena e do Caio (vencidos);
  *  - período atual (concessivo): varia por pessoa — nada gozado, metade, tudo,
@@ -30,18 +29,12 @@ function monday(iso: string) {
 export async function seedVacations(db: Database, tenantId: string, org: SeedOrganization, users: Map<string, { id: string }>) {
   if (org.slug !== "aurora") return;
   const today = todayInBrazil();
-  const since = `${Number(today.slice(0, 4)) - 2}-01-01`;
-  await db
-    .update(s.organizations)
-    .set({ settings: sql`${s.organizations.settings} || jsonb_build_object('vacationsTrackingSince', ${since}::text)` })
-    .where(eq(s.organizations.id, tenantId));
-
   const id = (key: string) => users.get(key)!.id;
   const rows: (typeof s.vacationRequests.$inferInsert)[] = [];
   org.people.forEach((person, index) => {
     const recorder = person.key === PEOPLE_TEAM ? id(PEOPLE_TEAM_BACKUP) : id(PEOPLE_TEAM);
     const manager = person.manager ? id(person.manager) : recorder;
-    const acquired = acquisitionPeriods(person.hireDate, today, [], since).filter((p) => p.status !== "accruing");
+    const acquired = acquisitionPeriods(person.hireDate, today, []).filter((p) => p.status !== "accruing");
     const part = (acquisitionStart: string, startDate: string, days: number, extra: Partial<typeof s.vacationRequests.$inferInsert> = {}) =>
       rows.push({
         tenantId,

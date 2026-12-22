@@ -30,6 +30,4 @@ export type OrganizationSettings = {
   achievementsRankingEnabled?: boolean;
   /** Tempo máximo de sessão ociosa em horas (sobrepõe o padrão da plataforma). */
   sessionIdleHours?: number;
-  /** Início do controle de férias na plataforma (ISO). Sem valor: a data de criação da empresa. */
-  vacationsTrackingSince?: string;
 };

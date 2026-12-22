@@ -617,7 +617,6 @@ erDiagram
 - Os **períodos aquisitivo e concessivo** não são tabela: saem de `employee_profiles.hire_date` (aniversários de admissão). Cada parte de férias aponta o período que debita.
 - Pedido (`request`) nasce `pending` e só a gestão direta atual ou o G&G decide; lançamento do G&G (`record`) nasce `approved`.
 - Ciclo fechado no banco: recusado e cancelado são finais, aprovado só vira cancelado, e nenhuma parte ativa se sobrepõe a outra da mesma pessoa.
-- `organizations.settings.vacationsTrackingSince` marca o início do controle: períodos encerrados antes dele, sem lançamentos, não aparecem como vencidos.
 
 ## Social: amigos e conversas
 

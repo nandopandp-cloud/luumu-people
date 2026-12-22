@@ -5,7 +5,7 @@ import * as decisionRoute from "@/app/api/v1/vacations/[requestId]/decision/rout
 import * as personRoute from "@/app/api/v1/vacations/people/[userId]/route";
 import * as recordsRoute from "@/app/api/v1/vacations/records/route";
 import * as vacationsRoute from "@/app/api/v1/vacations/route";
-import * as settingsRoute from "@/app/api/v1/vacations/settings/route";
+import * as peersRoute from "@/app/api/v1/vacations/peers/route";
 import * as teamRoute from "@/app/api/v1/vacations/team/route";
 import { addDays, todayInBrazil, weekday } from "@/lib/vacations";
 import { resolveActor } from "@/server/auth/session";
@@ -128,13 +128,11 @@ describe("controle de férias", () => {
     expect(inside.json.canRecord).toBe(true);
   });
 
-  it("papéis: colaborador não vê a equipe; Editor acompanha a empresa toda sem decidir nem lançar", async () => {
+  it("papéis: colaborador e Editor não veem a gestão de férias", async () => {
     expect((await call(teamRoute.GET, { path: "/x", cookie: await cookie("gabriel") })).status).toBe(403);
-    const editor = await call(teamRoute.GET, { path: "/x", cookie: await cookie("rafael") });
-    expect(editor.status).toBe(200);
-    expect(editor.json.tenantWide).toBe(true);
-    expect(editor.json.canManage).toBe(false);
-    expect(editor.json.pending.every((p: { canDecide: boolean }) => !p.canDecide)).toBe(true);
+    // Editor é papel de conteúdo: sem vacation.* (só as próprias férias e as datas da área).
+    expect((await call(teamRoute.GET, { path: "/x", cookie: await cookie("rafael") })).status).toBe(403);
+    expect((await call(personRoute.GET, { path: "/x", cookie: await cookie("rafael"), params: { userId: await idOf("helena") } })).status).toBe(403);
     const record = await call(recordsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("rafael"), body: { userId: await idOf("helena"), startDate: "2025-01-06", days: 10 } });
     expect(record.status).toBe(403);
   });
@@ -207,11 +205,43 @@ describe("controle de férias", () => {
     expect((await setHire("juliana", "2022-06-05")).status).toBe(409);
   });
 
-  it("início do controle: só G&G/Administrador, e nunca no futuro", async () => {
-    expect((await call(settingsRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("carla"), body: { trackingSince: "2025-01-01" } })).status).toBe(403);
-    expect((await call(settingsRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("juliana"), body: { trackingSince: addDays(today, 10) } })).status).toBe(400);
-    const ok = await call(settingsRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("paula"), body: { trackingSince: `${Number(today.slice(0, 4)) - 2}-01-01` } });
-    expect(ok.status).toBe(200);
+  it("gestão por hierarquia: a própria pessoa + toda a cadeia abaixo dela, em todas as áreas que lidera", async () => {
+    // Carla (Head, área Produto) lidera Growth e Plataforma: vê as duas, e a si mesma.
+    const carla = await listTeamVacations(await actorOf("carla"));
+    const names = carla.members.map((m) => m.name);
+    expect(names).toEqual(expect.arrayContaining(["Carla Mendes", "Fernando Santos", "Gabriel Rocha", "Lucas Ferreira", "Helena Duarte"]));
+    expect(carla.members.find((m) => m.name === "Carla Mendes")).toMatchObject({ isSelf: true });
+    // Nem a própria gestão (Ricardo) nem outra liderança do mesmo nível (Thiago).
+    expect(names).not.toContain("Ricardo Almeida");
+    expect(names).not.toContain("Thiago Nunes");
+    // Ricardo, acima dela, vê a cadeia inteira (Carla e o time da Carla).
+    const ricardo = (await listTeamVacations(await actorOf("ricardo"))).members.map((m) => m.name);
+    expect(ricardo).toEqual(expect.arrayContaining(["Ricardo Almeida", "Carla Mendes", "Helena Duarte", "Thiago Nunes"]));
+    // Histórico completo: sem "início do controle", todos os períodos desde a admissão.
+    const helena = await getVacationOverview(await actorOf("carla"), await idOf("helena"));
+    expect(helena.periods[0]!.start).toBe("2023-04-10");
+  });
+
+  it("colegas da mesma área: só as datas das férias aprovadas, sem saldo nem pedidos", async () => {
+    const res = await call(peersRoute.GET, { path: "/x", cookie: await cookie("fernando") });
+    expect(res.status).toBe(200);
+    expect(res.json.orgUnit).toBe("Growth");
+    expect(res.json.members.map((m: { name: string }) => m.name)).toEqual(["Camila Oliveira", "Gabriel Rocha"]);
+    expect(Object.keys(res.json.members[0]).sort()).toEqual(["id", "image", "name", "position"]);
+    const ids = new Set(res.json.members.map((m: { id: string }) => m.id));
+    for (const e of res.json.entries) {
+      expect(Object.keys(e).sort()).toEqual(["days", "endDate", "id", "startDate", "status", "userId"]);
+      expect(e.status).toBe("approved");
+      expect(ids.has(e.userId)).toBe(true);
+    }
+    // Pedidos em análise, recusados ou cancelados dos colegas nunca aparecem.
+    const { db } = await testDatabase();
+    const hidden = ((await db.execute(sql`select id from vacation_requests where user_id in (${await idOf("camila")}, ${await idOf("gabriel")}) and status <> 'approved'`)) as unknown as { rows: { id: string }[] }).rows;
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(res.json.entries.some((e: { id: string }) => hidden.some((h) => h.id === e.id))).toBe(false);
+    // A liderança lotada na área entra; outra área não.
+    const lucas = await call(peersRoute.GET, { path: "/x", cookie: await cookie("lucas") });
+    expect(lucas.json.members.map((m: { name: string }) => m.name)).toEqual(["Helena Duarte"]);
   });
 
   it("isolamento: outra empresa não enxerga as férias da Aurora", async () => {

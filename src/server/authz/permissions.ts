@@ -2,8 +2,7 @@
  * Catálogo de permissões — fonte única de verdade do RBAC.
  *
  * Domínios separam CONTEÚDO de DADOS DE PESSOAS: um Editor (content.*) não
- * recebe automaticamente nada de people.*, survey.* ou reports.* — a exceção
- * deliberada é vacation.read (decisão de produto, docs/vacations.md).
+ * recebe automaticamente nada de people.*, survey.*, reports.* ou vacation.*.
  *
  * INTENCIONALMENTE AUSENTE: qualquer permissão de leitura de resposta
  * individual de pesquisa anônima. A capacidade não existe no sistema — nenhum

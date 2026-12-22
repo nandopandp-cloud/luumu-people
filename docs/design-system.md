@@ -58,7 +58,7 @@ Fontes: o styleguide da Luumu People e os mockups de interface. Código em `src/
 | Table (vira lista no mobile) | `table.tsx` |
 | Logo, Wordmark, Mascot | `brand.tsx` |
 | Combobox (select com busca e multiselect com chips) | `combobox.tsx` — listbox acessível, setas/Enter/Esc |
-| DatePicker | `date-picker.tsx` — calendário pt-BR, grade navegável por teclado, mín./máx. |
+| DatePicker | `date-picker.tsx` — data **digitável** (máscara dd/mm/aaaa, vale ao completar uma data real dentro de mín./máx.; inválida volta ao valor ao sair) ou escolhida no calendário pt-BR, que abre ao clicar no campo ou no ícone; seta para baixo leva à grade, navegável por teclado |
 | FileUpload | `file-upload.tsx` — padrão, com arquivo, enviando, concluído, erro; arrastar e soltar |
 | Toast | `toast.tsx` — `useToast()`, provedor no layout raiz |
 | DataTable | `data-table.tsx` — ordenação (`aria-sort`) e paginação no cliente |

@@ -23,11 +23,13 @@ import { accessibleUsersCondition, dbScopeResolver } from "@/server/authz/resolv
 import * as s from "@/server/db/schema";
 import { withTenant, type Tx } from "@/server/db/tenant";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http/errors";
-import type { VacationCancelInput, VacationDecisionInput, VacationHireDateInput, VacationRecordInput, VacationRequestInput, VacationSettingsInput } from "./schemas";
+import type { VacationCancelInput, VacationDecisionInput, VacationHireDateInput, VacationRecordInput, VacationRequestInput } from "./schemas";
 
 /**
  * Controle de férias (docs/vacations.md).
- *  - VER as férias de alguém: a própria pessoa, ou vacation.read no escopo.
+ *  - VER as férias de alguém: a própria pessoa, ou vacation.read no escopo (Gestor: a cadeia
+ *    de gestão abaixo dela, em qualquer área). Colegas da mesma área veem só as DATAS das
+ *    férias aprovadas uns dos outros (listPeerVacations).
  *  - PEDIR: só a própria pessoa, com 12 meses de casa e saldo (regras em src/lib/vacations.ts).
  *  - APROVAR/RECUSAR: a gestão DIRETA atual (vacation.approve) ou o G&G/Administrador
  *    (vacation.manage na empresa toda). Nunca as próprias férias.
@@ -137,14 +139,6 @@ async function loadEntries(tx: Tx, userCondition: SQL): Promise<EntryRow[]> {
   }));
 }
 
-/** Início do controle: configuração da empresa ou, sem ela, a data de criação da empresa. */
-async function trackingSince(tx: Tx, tenantId: string): Promise<string> {
-  const [row] = rows<{ since: string }>(
-    await tx.execute(sql`select coalesce(settings->>'vacationsTrackingSince', (created_at at time zone 'America/Sao_Paulo')::date::text) as since from organizations where id = ${tenantId}`),
-  );
-  return row?.since ?? todayInBrazil();
-}
-
 const isApplicable = (person: PersonRow) => Boolean(person.hireDate) && (VACATION_CONTRACTS as readonly string[]).includes(person.contractType ?? "clt");
 const activeEntries = (entries: EntryRow[]) => entries.filter((e) => e.status === "pending" || e.status === "approved");
 
@@ -181,10 +175,9 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
     const [person] = rows<PersonRow>(await tx.execute(peopleSql(sql`u.id = ${userId}`)));
     if (!person) throw notFound();
     const today = todayInBrazil();
-    const since = await trackingSince(tx, actor.tenantId);
     const entries = await loadEntries(tx, sql`v.user_id = ${userId}`);
     const applicable = isApplicable(person);
-    const periods = applicable ? acquisitionPeriods(person.hireDate!, today, entries, since) : [];
+    const periods = applicable ? acquisitionPeriods(person.hireDate!, today, entries) : [];
     const reports = await directReports(tx, actor);
     const isSelf = userId === actor.userId;
     const debit = periodToDebit(periods);
@@ -194,7 +187,6 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
       person: { id: person.id, name: person.name, image: person.image, position: person.position, orgUnit: person.orgUnit, hireDate: person.hireDate, contractType: person.contractType },
       manager: person.managerId ? { id: person.managerId, name: person.managerName } : null,
       today,
-      trackingSince: since,
       applicable,
       eligibleFrom: eligibleOn,
       /** 12 meses de casa completos. */
@@ -221,6 +213,8 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
 
 export type TeamVacationMember = {
   id: string;
+  /** A própria pessoa: aparece na visão da gestão junto com o time. */
+  isSelf: boolean;
   name: string;
   image: string | null;
   position: string | null;
@@ -248,15 +242,18 @@ export type TeamVacationEntry = Pick<EntryRow, "id" | "userId" | "startDate" | "
   exceedsDeadline: boolean;
 };
 
-/** Pessoas no escopo de vacation.read com a situação das férias, pedidos em análise e o mapa. */
+/**
+ * A própria pessoa + quem está no escopo de vacation.read (Gestor: a cadeia de gestão
+ * abaixo dela, em qualquer área; G&G/Administrador: a empresa toda), com a situação das
+ * férias, pedidos em análise e o mapa.
+ */
 export async function listTeamVacations(actor: AuthenticatedActor) {
   return withTenant(actor, async (tx) => {
     const scope = accessibleUsersCondition(actor, "vacation.read", sql`u.id`);
-    const people = rows<PersonRow>(await tx.execute(peopleSql(sql`u.status = 'active' and u.id <> ${actor.userId} and ${scope}`)));
+    const people = rows<PersonRow>(await tx.execute(peopleSql(sql`u.status = 'active' and (u.id = ${actor.userId} or ${scope})`)));
     const today = todayInBrazil();
-    const since = await trackingSince(tx, actor.tenantId);
     const entryScope = accessibleUsersCondition(actor, "vacation.read", sql`v.user_id`);
-    const entries = await loadEntries(tx, sql`v.user_id <> ${actor.userId} and ${entryScope}`);
+    const entries = await loadEntries(tx, sql`(v.user_id = ${actor.userId} or ${entryScope})`);
     const reports = await directReports(tx, actor);
     const byUser = new Map<string, EntryRow[]>();
     for (const e of entries) byUser.set(e.userId, [...(byUser.get(e.userId) ?? []), e]);
@@ -266,7 +263,7 @@ export async function listTeamVacations(actor: AuthenticatedActor) {
     const members: TeamVacationMember[] = people.map((person) => {
       const mine = byUser.get(person.id) ?? [];
       const applicable = isApplicable(person);
-      const periods = applicable ? acquisitionPeriods(person.hireDate!, today, mine, since) : [];
+      const periods = applicable ? acquisitionPeriods(person.hireDate!, today, mine) : [];
       periodsOf.set(person.id, periods);
       const status = overallStatus(periods);
       const urgent = periods.find((p) => p.status === status && p.status !== "accruing" && p.remainingDays > 0) ?? periods.find((p) => p.status !== "accruing" && p.remainingDays > 0) ?? null;
@@ -274,6 +271,7 @@ export async function listTeamVacations(actor: AuthenticatedActor) {
       const ahead = mine.filter((e) => e.status === "approved" && e.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate));
       return {
         id: person.id,
+        isSelf: person.id === actor.userId,
         name: person.name,
         image: person.image,
         position: person.position,
@@ -321,7 +319,6 @@ export async function listTeamVacations(actor: AuthenticatedActor) {
 
     return {
       today,
-      trackingSince: since,
       members,
       pending,
       calendar,
@@ -336,6 +333,44 @@ export async function listTeamVacations(actor: AuthenticatedActor) {
       tenantWide: hasTenantWide(actor, "vacation.read"),
       canManage: hasTenantWide(actor, "vacation.manage"),
     };
+  });
+}
+
+export type PeerVacations = Awaited<ReturnType<typeof listPeerVacations>>;
+
+/**
+ * Férias dos colegas da MESMA área (lotação atual), inclusive a liderança dela: capacidade
+ * de quem pertence à área, não permissão. Só datas de férias APROVADAS, do ano passado em
+ * diante — nunca saldo, vencidas, pedidos em análise, abono ou comentários (dados de RH).
+ */
+export async function listPeerVacations(actor: AuthenticatedActor) {
+  return withTenant(actor, async (tx) => {
+    const [unit] = rows<{ id: string; name: string }>(
+      await tx.execute(sql`select ou.id, ou.name from employment_assignments ea join org_units ou on ou.id = ea.org_unit_id where ea.user_id = ${actor.userId} and ea.valid_to is null`),
+    );
+    const today = todayInBrazil();
+    if (!unit) return { today, orgUnit: null, members: [], entries: [] };
+    const members = rows<{ id: string; name: string; image: string | null; position: string | null }>(
+      await tx.execute(sql`
+        select u.id, u.name, u.image, p.name as position
+        from users u
+        join employment_assignments ea on ea.user_id = u.id and ea.valid_to is null
+        left join positions p on p.id = ea.position_id
+        where u.status = 'active' and u.id <> ${actor.userId} and ea.org_unit_id = ${unit.id}
+        order by u.name`),
+    );
+    const ids = members.map((m) => m.id);
+    const from = `${Number(today.slice(0, 4)) - 1}-01-01`;
+    const entries = ids.length
+      ? rows<{ id: string; userId: string; startDate: string; endDate: string; days: number }>(
+          await tx.execute(sql`
+            select v.id, v.user_id as "userId", v.start_date::text as "startDate", v.end_date::text as "endDate", v.days::int as days
+            from vacation_requests v
+            where v.status = 'approved' and v.end_date >= ${from} and v.user_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+            order by v.start_date`),
+        ).map((e) => ({ ...e, status: "approved" as const }))
+      : [];
+    return { today, orgUnit: unit.name, members, entries };
   });
 }
 
@@ -386,7 +421,7 @@ export async function requestVacation(actor: AuthenticatedActor, input: Vacation
     if (!isApplicable(person)) throw forbidden("O seu tipo de contrato não tem férias controladas na plataforma. Fale com o time de Gente & Gestão.");
     const today = todayInBrazil();
     const entries = await loadEntries(tx, sql`v.user_id = ${actor.userId}`);
-    const periods = acquisitionPeriods(person.hireDate!, today, entries, await trackingSince(tx, actor.tenantId));
+    const periods = acquisitionPeriods(person.hireDate!, today, entries);
     const period = periodToDebit(periods);
     if (!period) {
       const from = eligibleFrom(person.hireDate!);
@@ -429,8 +464,7 @@ export async function recordVacation(actor: AuthenticatedActor, input: VacationR
     if (!isApplicable(person)) throw badRequest("O contrato desta pessoa não tem férias controladas na plataforma.");
     const today = todayInBrazil();
     const entries = await loadEntries(tx, sql`v.user_id = ${input.userId}`);
-    // Todos os períodos desde a admissão: o histórico pode ser anterior ao início do controle.
-    const periods = acquisitionPeriods(person.hireDate!, today, entries, "0000-01-01");
+    const periods = acquisitionPeriods(person.hireDate!, today, entries);
     const period = input.acquisitionStart ? periods.find((p) => p.start === input.acquisitionStart) : periodToDebit(periods);
     if (!period) throw badRequest(input.acquisitionStart ? "Período aquisitivo não encontrado para esta pessoa." : "Esta pessoa não tem saldo de férias disponível.");
     const active = activeEntries(entries);
@@ -503,30 +537,6 @@ export async function cancelVacation(actor: AuthenticatedActor, requestId: strin
       .where(eq(s.vacationRequests.id, requestId));
     await audit(tx, actor, "vacation.cancelled", requestId, entry.userId, meta, { from: entry.status });
     return { id: requestId, status: "cancelled" as const };
-  });
-}
-
-/** Início do controle de férias na plataforma (G&G/Administrador, empresa toda). */
-export async function updateVacationSettings(actor: AuthenticatedActor, input: VacationSettingsInput, meta: Meta) {
-  if (!hasTenantWide(actor, "vacation.manage")) throw forbidden();
-  if (input.trackingSince > todayInBrazil()) throw badRequest("O início do controle não pode ser uma data futura.");
-  return withTenant(actor, async (tx) => {
-    await tx
-      .update(s.organizations)
-      .set({ settings: sql`${s.organizations.settings} || jsonb_build_object('vacationsTrackingSince', ${input.trackingSince}::text)`, updatedAt: new Date() })
-      .where(eq(s.organizations.id, actor.tenantId));
-    await recordAudit(tx, {
-      tenantId: actor.tenantId,
-      actorUserId: actor.userId,
-      action: "tenant.settings_changed",
-      resourceType: "organization",
-      resourceId: actor.tenantId,
-      metadata: { setting: "vacationsTrackingSince", value: input.trackingSince },
-      ipAddress: meta.ip,
-      userAgent: meta.userAgent,
-      requestId: meta.requestId,
-    });
-    return { trackingSince: input.trackingSince };
   });
 }
 
