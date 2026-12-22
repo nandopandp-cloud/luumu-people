@@ -22,10 +22,18 @@ export const competencies = pgTable(
     description: text("description"),
     category: text("category", { enum: COMPETENCY_CATEGORIES }).notNull(),
     icon: text("icon").notNull().default("target"),
+    /** Quem criou (null no catálogo base): a liderança só edita e remove as que ela mesma criou. */
+    createdBy: uuid("created_by"),
+    /** "Remover" arquiva: avaliações e metas antigas continuam apontando para ela. */
     archivedAt: archivedAt(),
     ...timestamps(),
   },
-  (t) => [unique("competencies_tenant_id_id_key").on(t.tenantId, t.id), uniqueIndex("competencies_tenant_name_key").on(t.tenantId, t.name)],
+  (t) => [
+    unique("competencies_tenant_id_id_key").on(t.tenantId, t.id),
+    // Nome único só entre as ativas: uma removida não impede criar outra com o mesmo nome.
+    uniqueIndex("competencies_tenant_name_key").on(t.tenantId, t.name).where(sql`${t.archivedAt} is null`),
+    foreignKey({ name: "competencies_created_by_fk", columns: [t.tenantId, t.createdBy], foreignColumns: [users.tenantId, users.id] }),
+  ],
 );
 
 /** Nível esperado (0–100) de cada competência por cargo. */
@@ -70,7 +78,8 @@ export const competencyAssessments = pgTable(
   ],
 );
 
-export const PDI_STATUSES = ["active", "closed"] as const;
+/** `cancelled`: a liderança desistiu do ciclo — fica no histórico, só leitura, e libera um novo PDI. */
+export const PDI_STATUSES = ["active", "closed", "cancelled"] as const;
 /** Mensagem da mentoria exibida no PDI. */
 export const PDI_MENTOR_NOTE_MAX = 280;
 

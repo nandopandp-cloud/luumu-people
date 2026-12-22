@@ -82,3 +82,24 @@ export const competencyInputSchema = z.strictObject({
   icon: z.string().max(30).optional(),
 });
 export type CompetencyInput = z.infer<typeof competencyInputSchema>;
+
+/** Edição de uma competência do catálogo (quem pode: ver `updateCompetency`). */
+export const competencyUpdateSchema = z
+  .strictObject({
+    name: z.string().trim().min(2).max(80).optional(),
+    description: z.string().trim().max(500).nullable().optional(),
+    category: z.enum(COMPETENCY_CATEGORIES).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, "Informe ao menos um campo.");
+export type CompetencyUpdate = z.infer<typeof competencyUpdateSchema>;
+
+/** Edição do PDI ativo pela liderança: nome e período do ciclo. */
+export const pdiUpdateSchema = z
+  .strictObject({
+    title: z.string().trim().min(3).max(120).optional(),
+    periodStart: isoDate.optional(),
+    periodEnd: isoDate.optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, "Informe ao menos um campo.")
+  .refine((v) => !v.periodStart || !v.periodEnd || v.periodEnd >= v.periodStart, { message: "O fim do período deve ser depois do início.", path: ["periodEnd"] });
+export type PdiUpdate = z.infer<typeof pdiUpdateSchema>;

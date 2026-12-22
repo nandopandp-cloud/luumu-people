@@ -1,14 +1,17 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as actionRoute from "@/app/api/v1/development/actions/[actionId]/route";
 import * as assessmentsRoute from "@/app/api/v1/development/assessments/route";
+import * as competencyRoute from "@/app/api/v1/development/competencies/[competencyId]/route";
 import * as competenciesRoute from "@/app/api/v1/development/competencies/route";
 import * as goalActionsRoute from "@/app/api/v1/development/goals/[goalId]/actions/route";
 import * as goalRoute from "@/app/api/v1/development/goals/[goalId]/route";
 import * as mentorRoute from "@/app/api/v1/development/pdis/[pdiId]/mentor/route";
+import * as cancelPdiRoute from "@/app/api/v1/development/pdis/[pdiId]/cancel/route";
 import * as goalsRoute from "@/app/api/v1/development/pdis/[pdiId]/goals/route";
+import * as pdiRoute from "@/app/api/v1/development/pdis/[pdiId]/route";
 import * as pdisRoute from "@/app/api/v1/development/pdis/route";
 import { resolveActor } from "@/server/auth/session";
-import { classify, getDevelopment, listTeamCompetencyGaps, listTeamDevelopment } from "@/server/modules/development/service";
+import { classify, getDevelopment, listCompetencyCatalog, listTeamCompetencyGaps, listTeamDevelopment } from "@/server/modules/development/service";
 import { listCompetencySuggestions } from "@/server/modules/development/suggestions";
 import { headersWith, signIn } from "../support/auth";
 import { testDatabase, userOf } from "../support/db";
@@ -220,5 +223,83 @@ describe("desenvolvimento de pessoas", () => {
     expect((await getDevelopment(actor)).canManage).toBe(false);
     const competency = (await getDevelopment(actor)).competencies[0]!;
     expect((await call(assessmentsRoute.POST, { path: "/x", method: "POST", cookie: session.cookie, body: { competencyId: competency.id, score: 100 } })).status).toBe(403);
+  });
+
+  it("competências: a liderança edita e remove só as que criou; G&G, todas; remover arquiva", async () => {
+    const carla = await actorOf("carla");
+    const camila = await userOf("aurora", "camila");
+    const created = await call(competenciesRoute.POST, { path: "/x", method: "POST", cookie: carla.session.cookie, body: { userId: camila.id, name: "Escuta ativa", category: "comportamental" } });
+    expect(created.status).toBe(201);
+    const id = created.json.id as string;
+    const patch = (cookie: string, competencyId: string, body: unknown) => call(competencyRoute.PATCH, { path: "/x", method: "PATCH", cookie, params: { competencyId }, body });
+    const remove = (cookie: string, competencyId: string) => call(competencyRoute.DELETE, { path: "/x", method: "DELETE", cookie, params: { competencyId } });
+
+    const view = await getDevelopment(carla.actor, camila.id);
+    const base = view.competencies.find((c) => c.name === "Comunicação")!;
+    expect(view.competencies.find((c) => c.id === id)?.canEdit).toBe(true);
+    expect(base.canEdit).toBe(false);
+    // Catálogo base e competências de outras pessoas: só G&G/Admin.
+    expect((await patch(carla.session.cookie, base.id, { name: "Comunicação clara" })).status).toBe(403);
+    expect((await remove(carla.session.cookie, base.id)).status).toBe(403);
+    const negociacao = (await listCompetencyCatalog(carla.actor)).find((c) => c.name === "Negociação")!;
+    expect((await patch(carla.session.cookie, negociacao.id, { description: "x" })).status).toBe(403);
+    // Colaborador: sem permissão; a própria pessoa não vê as opções.
+    const lucas = await actorOf("lucas");
+    expect((await patch(lucas.session.cookie, id, { name: "Outro" })).status).toBe(403);
+    expect((await getDevelopment((await actorOf("camila")).actor)).competencies.every((c) => !c.canEdit)).toBe(true);
+
+    expect((await patch(carla.session.cookie, id, { name: "comunicação" })).status).toBe(409);
+    expect((await patch(carla.session.cookie, id, { name: "Escuta Ativa", description: "Ouvir antes de responder." })).status).toBe(200);
+    expect((await getDevelopment(carla.actor, camila.id)).competencies.find((c) => c.id === id)).toMatchObject({ name: "Escuta Ativa", description: "Ouvir antes de responder." });
+
+    // Remover arquiva: some das listas e não recebe avaliações; o nome fica livre de novo.
+    expect((await remove(carla.session.cookie, id)).status).toBe(200);
+    expect((await getDevelopment(carla.actor, camila.id)).competencies.some((c) => c.id === id)).toBe(false);
+    expect((await remove(carla.session.cookie, id)).status).toBe(404);
+    expect((await call(assessmentsRoute.POST, { path: "/x", method: "POST", cookie: carla.session.cookie, body: { userId: camila.id, competencyId: id, score: 50 } })).status).toBe(404);
+    expect((await call(competenciesRoute.POST, { path: "/x", method: "POST", cookie: carla.session.cookie, body: { userId: camila.id, name: "Escuta Ativa", category: "comportamental" } })).status).toBe(201);
+
+    const juliana = await actorOf("juliana");
+    const catalog = await listCompetencyCatalog(juliana.actor);
+    expect(catalog.every((c) => c.canEdit)).toBe(true);
+    const again = catalog.find((c) => c.name === "Escuta Ativa")!;
+    expect((await patch(juliana.session.cookie, again.id, { category: "lideranca" })).status).toBe(200);
+    expect((await remove(juliana.session.cookie, again.id)).status).toBe(200);
+  });
+
+  it("PDI: a liderança edita nome e período e cancela; o cancelado fica no histórico e libera um novo", async () => {
+    const carla = await actorOf("carla");
+    const helena = await actorOf("helena");
+    const pdiId = (await getDevelopment(helena.actor)).pdi!.id;
+    const patch = (cookie: string, body: unknown) => call(pdiRoute.PATCH, { path: "/x", method: "PATCH", cookie, params: { pdiId }, body });
+    const cancel = (cookie: string) => call(cancelPdiRoute.POST, { path: "/x", method: "POST", cookie, params: { pdiId } });
+
+    // A própria pessoa não edita nem cancela o PDI.
+    expect((await patch(helena.session.cookie, { title: "Meu PDI" })).status).toBe(403);
+    expect((await cancel(helena.session.cookie)).status).toBe(403);
+
+    expect((await patch(carla.session.cookie, { periodStart: "2026-06-01", periodEnd: "2026-05-01" })).status).toBe(400);
+    expect((await patch(carla.session.cookie, { title: "PDI revisado", periodEnd: "2026-11-30" })).status).toBe(200);
+    expect((await getDevelopment(helena.actor)).pdi).toMatchObject({ title: "PDI revisado", periodEnd: "2026-11-30" });
+    // Período incoerente com o que já está salvo.
+    expect((await patch(carla.session.cookie, { periodStart: "2027-01-01" })).status).toBe(400);
+
+    expect((await cancel(carla.session.cookie)).status).toBe(200);
+    expect((await cancel(carla.session.cookie)).status).toBe(409);
+    expect((await patch(carla.session.cookie, { title: "Depois" })).status).toBe(400);
+    expect((await call(goalsRoute.POST, { path: "/x", method: "POST", cookie: carla.session.cookie, params: { pdiId }, body: { title: "Meta nova" } })).status).toBe(400);
+
+    const view = await getDevelopment(carla.actor, helena.actor.userId);
+    expect(view.pdi).toBeNull();
+    expect(view.pdis).toEqual([expect.objectContaining({ id: pdiId, status: "cancelled" })]);
+    expect(view.canManage).toBe(true);
+    const old = await getDevelopment(carla.actor, helena.actor.userId, { pdiId });
+    expect(old.pdi).toMatchObject({ id: pdiId, status: "cancelled" });
+    expect(old.canManage).toBe(false);
+    expect(old.canUpdateProgress).toBe(false);
+
+    const body = { userId: helena.actor.userId, title: "PDI 2027", periodStart: "2027-01-01", periodEnd: "2027-12-31" };
+    expect((await call(pdisRoute.POST, { path: "/x", method: "POST", cookie: carla.session.cookie, body })).status).toBe(201);
+    expect((await getDevelopment(helena.actor)).pdis.map((p) => p.status)).toEqual(["active", "cancelled"]);
   });
 });

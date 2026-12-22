@@ -2,12 +2,12 @@ import "server-only";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { recordAudit } from "@/server/audit/audit";
 import type { AuthenticatedActor } from "@/server/auth/session";
-import { can, hasTenantWide } from "@/server/authz/policy";
+import { can, hasPermissionAnywhere, hasTenantWide } from "@/server/authz/policy";
 import { accessibleUsersCondition, dbScopeResolver } from "@/server/authz/resolver";
 import * as s from "@/server/db/schema";
 import { withTenant, type Tx } from "@/server/db/tenant";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http/errors";
-import type { ActionInput, ActionUpdate, AssessmentInput, CompetencyInput, GoalInput, GoalUpdate, PdiInput, PdiMentorInput } from "./schemas";
+import type { ActionInput, ActionUpdate, AssessmentInput, CompetencyInput, CompetencyUpdate, GoalInput, GoalUpdate, PdiInput, PdiMentorInput, PdiUpdate } from "./schemas";
 
 /**
  * Desenvolvimento de pessoas.
@@ -81,6 +81,8 @@ export type CompetencyRow = {
   level: CompetencyLevel;
   /** Avaliações, da mais antiga para a mais recente (nota, origem e data — sem comentário nem avaliador). */
   history: AssessmentPoint[];
+  /** Quem vê pode editar e remover a competência do catálogo (ver `canEditCompetency`). */
+  canEdit: boolean;
 };
 
 type AssessmentRow = { competencyId: string; name: string; icon: string; score: number; source: string; assessedAt: Date };
@@ -96,8 +98,8 @@ async function loadAssessments(tx: Tx, userId: string): Promise<AssessmentRow[]>
   ).map((r) => ({ ...r, assessedAt: new Date(r.assessedAt) }));
 }
 
-async function loadCompetencies(tx: Tx, userId: string, assessments: AssessmentRow[]): Promise<CompetencyRow[]> {
-  const result = rows<Omit<CompetencyRow, "level" | "delta" | "history">>(
+async function loadCompetencies(tx: Tx, userId: string, assessments: AssessmentRow[], canEdit: (createdBy: string | null) => boolean): Promise<CompetencyRow[]> {
+  const result = rows<Omit<CompetencyRow, "level" | "delta" | "history" | "canEdit"> & { createdBy: string | null }>(
     await tx.execute(sql`
       with current_position as (
         select ea.position_id from employment_assignments ea where ea.user_id = ${userId} and ea.valid_to is null
@@ -106,7 +108,7 @@ async function loadCompetencies(tx: Tx, userId: string, assessments: AssessmentR
                row_number() over (partition by ca.competency_id order by ca.assessed_at desc, ca.id desc) as n
         from competency_assessments ca where ca.user_id = ${userId}
       )
-      select c.id, c.name, c.description, c.category, c.icon,
+      select c.id, c.name, c.description, c.category, c.icon, c.created_by as "createdBy",
              latest.score::int as score, previous.score::int as "previousScore", latest.source, latest.assessed_at as "assessedAt",
              coalesce(pc.expected_score, 70)::int as expected
       from competencies c
@@ -116,8 +118,9 @@ async function loadCompetencies(tx: Tx, userId: string, assessments: AssessmentR
       where c.archived_at is null
       order by c.name`),
   );
-  return result.map((c) => ({
+  return result.map(({ createdBy, ...c }) => ({
     ...c,
+    canEdit: canEdit(createdBy),
     delta: c.score !== null && c.previousScore !== null ? c.score - c.previousScore : null,
     level: classify(c.score, c.expected),
     history: assessments.filter((a) => a.competencyId === c.id).map((a) => ({ score: a.score, source: a.source, assessedAt: a.assessedAt })),
@@ -178,7 +181,7 @@ export type PdiGoal = {
   actions: PdiAction[];
 };
 
-export type PdiSummary = { id: string; title: string; status: "active" | "closed"; periodStart: string; periodEnd: string };
+export type PdiSummary = { id: string; title: string; status: (typeof s.PDI_STATUSES)[number]; periodStart: string; periodEnd: string };
 export type PdiMentor = { id: string; name: string; image: string | null; position: string | null; active: boolean; note: string | null };
 /** Um ponto por mês: progresso do PDI ao fim do mês e ações concluídas no mês. */
 export type PdiTimelinePoint = { month: string; progress: number; completed: number };
@@ -313,8 +316,10 @@ export async function getDevelopment(actor: AuthenticatedActor, userId: string =
         where u.id = ${userId}`),
     );
     if (!person) throw notFound();
+    const manage = await canManage(tx, actor, userId);
     const assessments = await loadAssessments(tx, userId);
-    const competencyList = await loadCompetencies(tx, userId, assessments);
+    // Na visão da pessoa acompanhada, a liderança edita as competências que ela mesma criou (G&G/Admin, todas).
+    const competencyList = await loadCompetencies(tx, userId, assessments, (createdBy) => manage && canEditCompetency(actor, createdBy));
     const pdis = await listPdis(tx, userId);
     // Ciclo pedido que não é da pessoa: cai no ativo (não revela nada de outra pessoa).
     const pdi = await loadPdi(tx, userId, options.pdiId && pdis.some((p) => p.id === options.pdiId) ? options.pdiId : undefined);
@@ -327,9 +332,8 @@ export async function getDevelopment(actor: AuthenticatedActor, userId: string =
       evolving: competencyList.filter((c) => (c.delta ?? 0) > 0).length,
     };
     const isSelf = userId === actor.userId;
-    const manage = await canManage(tx, actor, userId);
-    // Ciclo encerrado: só leitura para todo mundo.
-    const editable = pdi?.status !== "closed";
+    // Ciclo encerrado ou cancelado: só leitura para todo mundo.
+    const editable = !pdi || pdi.status === "active";
     return {
       person,
       competencies: competencyList,
@@ -484,13 +488,24 @@ export async function listTeamCompetencyGaps(actor: AuthenticatedActor) {
 }
 
 export async function listCompetencyCatalog(actor: AuthenticatedActor) {
-  return withTenant(actor, (tx) =>
+  const list = await withTenant(actor, (tx) =>
     tx
-      .select({ id: s.competencies.id, name: s.competencies.name, description: s.competencies.description, category: s.competencies.category, icon: s.competencies.icon })
+      .select({ id: s.competencies.id, name: s.competencies.name, description: s.competencies.description, category: s.competencies.category, icon: s.competencies.icon, createdBy: s.competencies.createdBy })
       .from(s.competencies)
       .where(sql`${s.competencies.archivedAt} is null`)
       .orderBy(asc(s.competencies.name)),
   );
+  return list.map(({ createdBy, ...c }) => ({ ...c, canEdit: canEditCompetency(actor, createdBy) }));
+}
+
+/**
+ * Editar e remover uma competência do catálogo: G&G/Administrador (`development.pdi.manage`
+ * com escopo da empresa) mexem em qualquer uma; a liderança, só nas que ela mesma criou
+ * (o catálogo base não tem autor).
+ */
+export function canEditCompetency(actor: AuthenticatedActor, createdBy: string | null) {
+  if (hasTenantWide(actor, "development.pdi.manage")) return true;
+  return createdBy === actor.userId && hasPermissionAnywhere(actor, "development.pdi.manage");
 }
 
 /* ------------------------------------------------------------ alterações */
@@ -524,6 +539,43 @@ export async function createPdi(actor: AuthenticatedActor, input: PdiInput, meta
   });
 }
 
+/** Edita o nome e o período do PDI ativo — só a liderança (nunca a própria pessoa). */
+export async function updatePdi(actor: AuthenticatedActor, pdiId: string, input: PdiUpdate, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    const [pdi] = await tx.select({ userId: s.pdis.userId, status: s.pdis.status, periodStart: s.pdis.periodStart, periodEnd: s.pdis.periodEnd }).from(s.pdis).where(eq(s.pdis.id, pdiId));
+    if (!pdi) throw notFound();
+    await assertCanManage(tx, actor, pdi.userId);
+    if (pdi.status !== "active") throw badRequest("Só o PDI ativo pode ser editado.");
+    const periodStart = input.periodStart ?? pdi.periodStart;
+    const periodEnd = input.periodEnd ?? pdi.periodEnd;
+    if (periodEnd < periodStart) throw badRequest("O fim do período deve ser depois do início.");
+    const changes: Partial<typeof s.pdis.$inferInsert> = {};
+    if (input.title !== undefined) changes.title = input.title;
+    if (input.periodStart !== undefined) changes.periodStart = input.periodStart;
+    if (input.periodEnd !== undefined) changes.periodEnd = input.periodEnd;
+    await tx.update(s.pdis).set(changes).where(eq(s.pdis.id, pdiId));
+    await audit(tx, actor, pdi.userId, "pdi_updated", meta, { fields: Object.keys(input) });
+    return { id: pdiId };
+  });
+}
+
+/**
+ * Cancela o PDI ativo: fica no histórico como "cancelado" (só leitura, com metas e ações como
+ * estavam) e a pessoa pode ganhar um novo PDI. Só a liderança.
+ */
+export async function cancelPdi(actor: AuthenticatedActor, pdiId: string, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    const pdi = await pdiOwner(tx, pdiId);
+    await assertCanManage(tx, actor, pdi.userId);
+    if (pdi.status !== "active") throw conflict("Este PDI já não está ativo.");
+    await tx.update(s.pdis).set({ status: "cancelled" }).where(eq(s.pdis.id, pdiId));
+    await audit(tx, actor, pdi.userId, "pdi_cancelled", meta);
+    return { id: pdiId, status: "cancelled" as const };
+  });
+}
+
+const CLOSED_PDI = "Este PDI não está mais ativo.";
+
 async function pdiOwner(tx: Tx, pdiId: string) {
   const [pdi] = await tx.select({ userId: s.pdis.userId, status: s.pdis.status }).from(s.pdis).where(eq(s.pdis.id, pdiId));
   if (!pdi) throw notFound();
@@ -534,7 +586,7 @@ export async function addGoal(actor: AuthenticatedActor, pdiId: string, input: G
   return withTenant(actor, async (tx) => {
     const pdi = await pdiOwner(tx, pdiId);
     await assertCanManage(tx, actor, pdi.userId);
-    if (pdi.status !== "active") throw badRequest("Este PDI está encerrado.");
+    if (pdi.status !== "active") throw badRequest(CLOSED_PDI);
     const [{ next }] = rows<{ next: number }>(await tx.execute(sql`select coalesce(max(position), 0) + 1 as next from pdi_goals where pdi_id = ${pdiId}`));
     const [goal] = await tx
       .insert(s.pdiGoals)
@@ -560,7 +612,7 @@ export async function updateGoal(actor: AuthenticatedActor, goalId: string, inpu
     if (!goal) throw notFound();
     const pdi = await pdiOwner(tx, goal.pdiId);
     await assertCanManage(tx, actor, pdi.userId);
-    if (pdi.status !== "active") throw badRequest("Este PDI está encerrado.");
+    if (pdi.status !== "active") throw badRequest(CLOSED_PDI);
     const changes: Partial<typeof s.pdiGoals.$inferInsert> = {};
     if (input.title !== undefined) changes.title = input.title;
     if (input.description !== undefined) changes.description = input.description;
@@ -578,7 +630,7 @@ export async function setPdiMentor(actor: AuthenticatedActor, pdiId: string, inp
   return withTenant(actor, async (tx) => {
     const pdi = await pdiOwner(tx, pdiId);
     await assertCanManage(tx, actor, pdi.userId);
-    if (pdi.status !== "active") throw badRequest("Este PDI está encerrado.");
+    if (pdi.status !== "active") throw badRequest(CLOSED_PDI);
     if (input.mentorUserId) {
       if (input.mentorUserId === pdi.userId) throw badRequest("A mentoria precisa ser de outra pessoa.");
       const [mentor] = await tx.select({ status: s.users.status }).from(s.users).where(eq(s.users.id, input.mentorUserId));
@@ -597,7 +649,7 @@ export async function addAction(actor: AuthenticatedActor, goalId: string, input
     if (!goal) throw notFound();
     const pdi = await pdiOwner(tx, goal.pdiId);
     await assertCanManage(tx, actor, pdi.userId);
-    if (pdi.status !== "active") throw badRequest("Este PDI está encerrado.");
+    if (pdi.status !== "active") throw badRequest(CLOSED_PDI);
     const ownerUserId = input.ownerUserId ?? pdi.userId;
     if (ownerUserId !== pdi.userId && ownerUserId !== actor.userId) throw badRequest("O responsável deve ser a própria pessoa ou quem está registrando a ação.");
     const [action] = await tx
@@ -631,7 +683,7 @@ export async function updateAction(actor: AuthenticatedActor, actionId: string, 
     } else {
       await assertCanManage(tx, actor, pdi.userId);
     }
-    if (pdi.status !== "active") throw badRequest("Este PDI está encerrado.");
+    if (pdi.status !== "active") throw badRequest(CLOSED_PDI);
 
     const changes: Partial<typeof s.pdiActions.$inferInsert> = {};
     if (input.title !== undefined) changes.title = input.title;
@@ -659,7 +711,7 @@ export async function assessCompetency(actor: AuthenticatedActor, input: Assessm
   const userId = input.userId ?? actor.userId;
   return withTenant(actor, async (tx) => {
     await assertCanManage(tx, actor, userId);
-    const [competency] = await tx.select({ id: s.competencies.id }).from(s.competencies).where(eq(s.competencies.id, input.competencyId));
+    const [competency] = await tx.select({ id: s.competencies.id }).from(s.competencies).where(and(eq(s.competencies.id, input.competencyId), sql`${s.competencies.archivedAt} is null`));
     if (!competency) throw notFound("Competência não encontrada.");
     const source = hasTenantWide(actor, "development.pdi.manage") ? "people" : "manager";
     await tx.insert(s.competencyAssessments).values({ tenantId: actor.tenantId, userId, competencyId: input.competencyId, score: input.score, source, assessedBy: actor.userId, note: input.note ?? null });
@@ -679,14 +731,64 @@ export async function createCompetency(actor: AuthenticatedActor, input: Compete
       if (!input.userId) throw forbidden();
       await assertCanManage(tx, actor, input.userId);
     }
-    const [existing] = await tx.select({ id: s.competencies.id }).from(s.competencies).where(eq(s.competencies.name, input.name));
-    if (existing) throw conflict("Já existe uma competência com esse nome.");
+    await assertNameFree(tx, input.name);
     const [created] = await tx
       .insert(s.competencies)
-      .values({ tenantId: actor.tenantId, name: input.name, description: input.description ?? null, category: input.category, icon: input.icon ?? "target" })
+      .values({ tenantId: actor.tenantId, name: input.name, description: input.description ?? null, category: input.category, icon: input.icon ?? "target", createdBy: actor.userId })
       .returning({ id: s.competencies.id });
-    await recordAudit(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, action: "development.updated", resourceType: "competency", resourceId: created!.id, metadata: { what: "competency_created" }, ipAddress: meta.ip, userAgent: meta.userAgent, requestId: meta.requestId });
+    await competencyAudit(tx, actor, created!.id, "competency_created", meta);
     return created!;
+  });
+}
+
+async function assertNameFree(tx: Tx, name: string, exceptId?: string) {
+  const [existing] = await tx
+    .select({ id: s.competencies.id })
+    .from(s.competencies)
+    .where(and(sql`lower(${s.competencies.name}) = lower(${name})`, sql`${s.competencies.archivedAt} is null`, exceptId ? sql`${s.competencies.id} <> ${exceptId}` : undefined));
+  if (existing) throw conflict("Já existe uma competência com esse nome.");
+}
+
+/** A competência ativa que o ator pode editar; fora disso, 404 (não existe/removida) ou 403. */
+async function editableCompetency(tx: Tx, actor: AuthenticatedActor, competencyId: string) {
+  const [competency] = await tx
+    .select({ id: s.competencies.id, createdBy: s.competencies.createdBy })
+    .from(s.competencies)
+    .where(and(eq(s.competencies.id, competencyId), sql`${s.competencies.archivedAt} is null`));
+  if (!competency) throw notFound("Competência não encontrada.");
+  if (!canEditCompetency(actor, competency.createdBy)) throw forbidden("Só quem criou a competência, ou o time de Gente & Gestão, pode alterá-la.");
+  return competency;
+}
+
+function competencyAudit(tx: Tx, actor: AuthenticatedActor, competencyId: string, what: string, meta: Meta, extra: Record<string, unknown> = {}) {
+  return recordAudit(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, action: "development.updated", resourceType: "competency", resourceId: competencyId, metadata: { what, ...extra }, ipAddress: meta.ip, userAgent: meta.userAgent, requestId: meta.requestId });
+}
+
+/** Edita nome, descrição e categoria de uma competência (regra em `canEditCompetency`). */
+export async function updateCompetency(actor: AuthenticatedActor, competencyId: string, input: CompetencyUpdate, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    await editableCompetency(tx, actor, competencyId);
+    if (input.name !== undefined) await assertNameFree(tx, input.name, competencyId);
+    const changes: Partial<typeof s.competencies.$inferInsert> = {};
+    if (input.name !== undefined) changes.name = input.name;
+    if (input.description !== undefined) changes.description = input.description;
+    if (input.category !== undefined) changes.category = input.category;
+    await tx.update(s.competencies).set(changes).where(eq(s.competencies.id, competencyId));
+    await competencyAudit(tx, actor, competencyId, "competency_updated", meta, { fields: Object.keys(input) });
+    return { id: competencyId };
+  });
+}
+
+/**
+ * Remove a competência do catálogo (arquiva): some das listas, do mapa e das avaliações novas;
+ * o histórico de avaliações e as metas que citavam a competência ficam como estavam.
+ */
+export async function archiveCompetency(actor: AuthenticatedActor, competencyId: string, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    await editableCompetency(tx, actor, competencyId);
+    await tx.update(s.competencies).set({ archivedAt: new Date() }).where(eq(s.competencies.id, competencyId));
+    await competencyAudit(tx, actor, competencyId, "competency_archived", meta);
+    return { id: competencyId };
   });
 }
 

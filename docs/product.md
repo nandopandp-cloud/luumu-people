@@ -65,7 +65,7 @@ Senha de todas: `Luumu@Demo2026` (só no seed local e de preview).
 | Dashboard (pessoas, uso da plataforma, atenção necessária) | ✅ | `/gestao` | `features/management` |
 | Colaboradores (diretório, lotação, convites, papéis) | ✅ | `/gestao/colaboradores` | `features/directory`, `features/access` |
 | Comunicação (comunicados, banners da home, eventos, links rápidos) | ✅ | `/gestao/comunicacao/**` | `features/announcements`, `features/banners` |
-| Desenvolvimento (PDIs da equipe, catálogo de competências) | ✅ | `/gestao/desenvolvimento/**` | `features/development` |
+| Desenvolvimento (PDIs da equipe — criar, editar e cancelar —, catálogo de competências — criar, editar e remover) | ✅ | `/gestao/desenvolvimento/**` | `features/development` |
 | Férias (vencidas, a vencer, aprovação pela gestão direta, mapa, lançamento de histórico) | ✅ | `/gestao/ferias/**` | `features/vacations` |
 | Pesquisas (builder, público, agendamento, resultados com k-anonimato) | ✅ | `/gestao/pesquisas/**` | `features/surveys` |
 | Relatórios (mapa de competências, export CSV) | ✅ | `/gestao/relatorios` | `features/reports` |

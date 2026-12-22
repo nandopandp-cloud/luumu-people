@@ -107,3 +107,6 @@ export function monthName(month: string, long = false) {
   const name = MONTHS[Number(m) - 1] ?? month;
   return long ? `${name}/${y}` : name;
 }
+
+/** Item de menu destrutivo (remover, cancelar). */
+export const DANGER_ITEM = "text-red-700 data-[highlighted]:bg-red-50 data-[highlighted]:text-red-700";

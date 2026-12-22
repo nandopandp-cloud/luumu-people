@@ -1,18 +1,19 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Ban, MoreHorizontal, Pencil, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { Button } from "@/design-system/components/button";
+import { Button, IconButton } from "@/design-system/components/button";
 import { RadioGroup } from "@/design-system/components/choice";
 import { DatePicker } from "@/design-system/components/date-picker";
 import { Modal } from "@/design-system/components/dialog";
 import { Alert } from "@/design-system/components/feedback";
 import { Field, Input, Textarea } from "@/design-system/components/field";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/design-system/components/menu";
 import { Select } from "@/design-system/components/select";
 import { useToast } from "@/design-system/components/toast";
 import { api, ApiError } from "@/lib/api-client";
-import { ACTION_TYPE_LABEL, PROFICIENCY_SCALE } from "./labels";
+import { ACTION_TYPE_LABEL, DANGER_ITEM, PROFICIENCY_SCALE } from "./labels";
 
 /** Fluxo padrão dos formulários: envia, fecha, atualiza a página e confirma com toast. */
 function useSubmit(onDone: () => void) {
@@ -82,6 +83,91 @@ export function CreatePdiButton({ userId, personName }: { userId?: string; perso
           <Field label="Fim">{({ id }) => <DatePicker id={id} value={end} onChange={setEnd} min={start ?? undefined} />}</Field>
         </div>
         <FormFooter pending={pending} onCancel={() => setOpen(false)} label="Criar PDI" />
+      </form>
+    </Modal>
+  );
+}
+
+type PdiInfo = { id: string; title: string; periodStart: string; periodEnd: string };
+
+/** Opções do PDI ativo para a liderança: editar nome e período, ou cancelar o ciclo. */
+export function PdiOptions({ pdi, personName }: { pdi: PdiInfo; personName: string }) {
+  const [mode, setMode] = useState<"edit" | "cancel" | null>(null);
+  return (
+    <>
+      <Menu>
+        <MenuTrigger asChild>
+          <IconButton label="Opções do PDI" className="size-14 rounded-xl shadow-sm">
+            <MoreHorizontal />
+          </IconButton>
+        </MenuTrigger>
+        <MenuContent align="end">
+          <MenuItem onSelect={() => setMode("edit")}>
+            <Pencil aria-hidden /> Editar PDI
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem onSelect={() => setMode("cancel")} className={DANGER_ITEM}>
+            <Ban aria-hidden /> Cancelar PDI
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      {mode === "edit" ? <EditPdiDialog pdi={pdi} onOpenChange={(open) => !open && setMode(null)} /> : null}
+      {mode === "cancel" ? <CancelPdiDialog pdi={pdi} personName={personName} onOpenChange={(open) => !open && setMode(null)} /> : null}
+    </>
+  );
+}
+
+function EditPdiDialog({ pdi, onOpenChange }: { pdi: PdiInfo; onOpenChange: (open: boolean) => void }) {
+  const [title, setTitle] = useState(pdi.title);
+  const [start, setStart] = useState<string | null>(pdi.periodStart);
+  const [end, setEnd] = useState<string | null>(pdi.periodEnd);
+  const { error, pending, submit } = useSubmit(() => onOpenChange(false));
+  return (
+    <Modal open onOpenChange={onOpenChange} title="Editar PDI" description="Nome e período do ciclo. Metas e ações continuam como estão.">
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(() => api(`/api/v1/development/pdis/${pdi.id}`, { method: "PATCH", body: { title, periodStart: start, periodEnd: end } }), "PDI atualizado!");
+        }}
+      >
+        {error ? <Alert tone="error" title={error} /> : null}
+        <Field label="Nome do plano">{({ id }) => <Input id={id} value={title} onChange={(e) => setTitle(e.target.value)} required minLength={3} maxLength={120} />}</Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Início">{({ id }) => <DatePicker id={id} value={start} onChange={setStart} />}</Field>
+          <Field label="Fim">{({ id }) => <DatePicker id={id} value={end} onChange={setEnd} min={start ?? undefined} />}</Field>
+        </div>
+        <FormFooter pending={pending} onCancel={() => onOpenChange(false)} label="Salvar" />
+      </form>
+    </Modal>
+  );
+}
+
+function CancelPdiDialog({ pdi, personName, onOpenChange }: { pdi: PdiInfo; personName: string; onOpenChange: (open: boolean) => void }) {
+  const { error, pending, submit } = useSubmit(() => onOpenChange(false));
+  return (
+    <Modal
+      open
+      onOpenChange={onOpenChange}
+      title="Cancelar este PDI?"
+      description={`"${pdi.title}" sai do acompanhamento de ${personName} e fica no histórico como cancelado, só para consulta. Depois, você pode criar um novo PDI.`}
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(() => api(`/api/v1/development/pdis/${pdi.id}/cancel`, { method: "POST" }), "PDI cancelado.");
+        }}
+      >
+        {error ? <Alert tone="error" title={error} /> : null}
+        <div className="flex justify-end gap-3 pt-2">
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Voltar
+          </Button>
+          <Button type="submit" variant="destructive" loading={pending}>
+            Cancelar PDI
+          </Button>
+        </div>
       </form>
     </Modal>
   );

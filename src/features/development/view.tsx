@@ -2,6 +2,7 @@ import type { Route } from "next";
 import type { ReactNode } from "react";
 import { Card } from "@/design-system/components/card";
 import { EmptyState } from "@/design-system/components/empty-state";
+import { Alert } from "@/design-system/components/feedback";
 import { LinkTabs } from "@/design-system/components/link-tabs";
 import type { Development } from "@/server/modules/development/service";
 import type { CompetencySuggestions } from "@/server/modules/development/suggestions";
@@ -10,7 +11,7 @@ import { CompetencyEvolutionCard, CompetencyProfileCard } from "./competency-cha
 import { CompetencyList } from "./competency-list";
 import { CompetencyStats, RecommendationsPanel, SuggestionsCard } from "./competencies-view";
 import { CycleSelect } from "./cycle-select";
-import { CreatePdiButton } from "./forms";
+import { CreatePdiButton, PdiOptions } from "./forms";
 import { GoalsAccordion } from "./goals-accordion";
 import { formatDay } from "./labels";
 import { MentorshipCard } from "./mentorship";
@@ -47,24 +48,35 @@ export function tabHref(base: string, tab: string, pdiParam?: string | null): Ro
 
 /** Abas da área + o seletor de ciclo do PDI à direita. */
 export function DevelopmentTabs({ base, tab, development, items }: { base: string; tab: string; development: Development; items: readonly { value: string; label: string }[] }) {
-  const { pdi, pdis } = development;
+  const { pdi, pdis, canManage, person } = development;
   const chosen = pdi && pdi.status !== "active" ? pdi.id : null;
+  const cycles = pdis.length > 0 && CYCLE_TABS.has(tab);
   return (
+    <>
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <LinkTabs variant="soft" label="Seções do desenvolvimento" current={tab} className="min-w-0 max-w-full" items={items.map((t) => ({ ...t, href: tabHref(base, t.value, chosen) }))} />
-      {pdi && pdis.length && CYCLE_TABS.has(tab) ? (
-        <CycleSelect
-          currentId={pdi.id}
-          options={pdis.map((p) => ({
-            id: p.id,
-            title: p.title,
-            period: `${formatDay(p.periodStart)} a ${formatDay(p.periodEnd)}`,
-            closed: p.status !== "active",
-            href: tabHref(base, tab, p.status === "active" ? null : p.id),
-          }))}
-        />
+      {cycles ? (
+        <div className="flex items-center gap-2">
+          <CycleSelect
+            currentId={pdi?.id}
+            options={pdis.map((p) => ({
+              id: p.id,
+              title: p.title,
+              period: `${formatDay(p.periodStart)} a ${formatDay(p.periodEnd)}`,
+              note: p.status === "cancelled" ? "cancelado" : p.status === "closed" ? "encerrado" : null,
+              href: tabHref(base, tab, p.status === "active" ? null : p.id),
+            }))}
+          />
+          {canManage && pdi?.status === "active" ? <PdiOptions pdi={pdi} personName={person.name.split(" ")[0] ?? person.name} /> : null}
+        </div>
       ) : null}
     </div>
+    {cycles && pdi?.status === "cancelled" ? (
+      <Alert tone="warning" title="Este PDI foi cancelado" className="-mt-2 mb-6">
+        Fica no histórico só para consulta: metas e ações aparecem como estavam no cancelamento.
+      </Alert>
+    ) : null}
+    </>
   );
 }
 

@@ -190,6 +190,68 @@ test.describe("Desenvolvimento", () => {
     await expectAccessible(page);
   });
 
+  test("gestora edita e remove a competência que criou, e edita e cancela o PDI", async ({ page }) => {
+    test.setTimeout(150_000);
+    await signIn(page, "carla.mendes@aurora.example");
+    await gotoHydrated(page, "/gestao/desenvolvimento");
+    await page.getByRole("searchbox", { name: "Buscar pessoa" }).fill("lucas");
+    await page.getByRole("link", { name: "Ver desenvolvimento de Lucas Ferreira" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Lucas Ferreira" })).toBeVisible();
+    const base = new URL(page.url()).pathname;
+
+    // Competência criada pela gestora: ela edita e remove; as do catálogo base, não.
+    await gotoHydrated(page, `${base}?aba=competencias`);
+    await page.getByRole("button", { name: "Adicionar competência" }).click();
+    const create = page.getByRole("dialog", { name: "Nova competência" });
+    await create.getByLabel("Nome").fill("Feedback contínuo");
+    await create.getByRole("button", { name: "Criar" }).click();
+    await expect(create).toBeHidden();
+    await page.getByRole("button", { name: "Opções de Comunicação" }).click();
+    await expect(page.getByRole("menuitem", { name: "Ver detalhes" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Editar competência" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Opções de Feedback contínuo" }).click();
+    await page.getByRole("menuitem", { name: "Editar competência" }).click();
+    const edit = page.getByRole("dialog", { name: "Editar competência" });
+    await edit.getByLabel("Nome").fill("Feedback frequente");
+    await edit.getByRole("button", { name: "Salvar" }).click();
+    await expect(edit).toBeHidden();
+    const list = page.getByRole("list", { name: "Competências" });
+    await expect(list.getByRole("heading", { name: "Feedback frequente" })).toBeVisible();
+    await page.getByRole("button", { name: "Opções de Feedback frequente" }).click();
+    await page.getByRole("menuitem", { name: "Remover competência" }).click();
+    const remove = page.getByRole("dialog", { name: 'Remover "Feedback frequente"?' });
+    await expectAccessible(page);
+    await remove.getByRole("button", { name: "Remover" }).click();
+    await expect(remove).toBeHidden();
+    await expect(list.getByRole("heading", { name: "Feedback frequente" })).toHaveCount(0);
+
+    // PDI: editar nome e cancelar; o cancelado fica nos ciclos anteriores.
+    await gotoHydrated(page, `${base}?aba=pdi`);
+    await page.getByRole("button", { name: "Opções do PDI" }).click();
+    await page.getByRole("menuitem", { name: "Editar PDI" }).click();
+    const editPdi = page.getByRole("dialog", { name: "Editar PDI" });
+    await editPdi.getByLabel("Nome do plano").fill("PDI de liderança");
+    await editPdi.getByRole("button", { name: "Salvar" }).click();
+    await expect(editPdi).toBeHidden();
+    await expect(page.getByRole("button", { name: /^Ciclo do PDI: PDI de liderança/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "Opções do PDI" }).click();
+    await page.getByRole("menuitem", { name: "Cancelar PDI" }).click();
+    const cancel = page.getByRole("dialog", { name: "Cancelar este PDI?" });
+    await expectAccessible(page);
+    await cancel.getByRole("button", { name: "Cancelar PDI" }).click();
+    await expect(cancel).toBeHidden();
+    await expect(page.getByText("Lucas ainda não tem um PDI ativo")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Criar PDI" })).toBeVisible();
+    await page.getByRole("button", { name: "Sem PDI ativo. Ver ciclos anteriores" }).click();
+    await page.getByRole("menuitem", { name: /PDI de liderança\s*\(cancelado\)/ }).click();
+    await expect(page.getByText("Este PDI foi cancelado")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Opções do PDI" })).toHaveCount(0);
+    await expectAccessible(page);
+  });
+
   test("relatórios: mapa de competências da equipe", async ({ page }) => {
     await signIn(page, "carla.mendes@aurora.example");
     await gotoHydrated(page, "/gestao/relatorios");

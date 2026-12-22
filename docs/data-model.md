@@ -536,10 +536,11 @@ erDiagram
 
   competencies {
     uuid id PK
-    text name UK
+    text name UK "única entre as ativas"
     text category "comportamental | tecnica | lideranca"
     text icon
-    timestamptz archived_at
+    uuid created_by FK "null no catálogo base"
+    timestamptz archived_at "remover = arquivar"
   }
   position_competencies {
     uuid position_id PK, FK
@@ -558,7 +559,7 @@ erDiagram
   pdis {
     uuid id PK
     uuid user_id FK
-    text status "active | closed"
+    text status "active | closed | cancelled"
     date period_start
     date period_end
     uuid mentor_user_id FK
@@ -587,7 +588,8 @@ erDiagram
 
 - **Nível esperado** por cargo e competência (`position_competencies`, 0–100) é a referência contra a qual as avaliações são comparadas.
 - `competency_assessments` é **append-only** (runtime só tem `SELECT`/`INSERT`): o histórico alimenta a evolução e nunca é editado.
-- No máximo **um PDI ativo** por pessoa (índice único parcial). A mentoria nunca é a própria pessoa (CHECK). `period_end >= period_start`.
+- No máximo **um PDI ativo** por pessoa (índice único parcial). A mentoria nunca é a própria pessoa (CHECK). `period_end >= period_start`. Cancelado (`cancelled`) ou encerrado: só leitura, no histórico de ciclos; cancelar libera um novo PDI.
+- **Competências:** remover = `archived_at` (some das listas, do mapa e de novas avaliações; o histórico e as metas antigas continuam apontando para ela). O nome é único só entre as ativas (índice parcial). `created_by` diz quem pode editar fora do G&G (ver [rbac.md](rbac.md)); preenchido pela migration 0049 a partir da auditoria nas competências já criadas pela tela.
 - Ação concluída ⇔ `completed_at` preenchido (CHECK); evidência só por link `https://`.
 
 ## Férias

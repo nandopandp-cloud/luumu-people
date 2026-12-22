@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, ClipboardList, Eye, FilterX, MoreHorizontal, MoreVertical, Plus, Search, TrendingUp } from "lucide-react";
+import { BookOpen, ClipboardList, Eye, FilterX, MoreHorizontal, MoreVertical, Pencil, Plus, Search, Trash2, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useMemo, useState } from "react";
@@ -12,9 +12,9 @@ import { Select } from "@/design-system/components/select";
 import { cn } from "@/design-system/cn";
 import type { CompetencySuggestions } from "@/server/modules/development/suggestions";
 import type { CompetencyRow } from "@/server/modules/development/service";
-import { NewCompetencyButton } from "./competency-form";
+import { EditCompetencyDialog, NewCompetencyButton, RemoveCompetencyDialog } from "./competency-form";
 import { AssessCompetencyButton } from "./forms";
-import { CATEGORY_LABEL, levelName, LEVEL, SOURCE_LABEL } from "./labels";
+import { CATEGORY_LABEL, DANGER_ITEM, levelName, LEVEL, SOURCE_LABEL } from "./labels";
 import { CompetencyIcon } from "./side-cards";
 import { suggestionHref, SuggestionIcon } from "./suggestion-bits";
 
@@ -59,6 +59,8 @@ export function CompetencyList({ competencies, goals, suggestions, isSelf, canAs
   const [area, setArea] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const open = competencies.find((c) => c.id === openId) ?? null;
+  const [change, setChange] = useState<{ mode: "edit" | "remove"; competency: CompetencyRow } | null>(null);
+  const closeChange = (value: boolean) => !value && setChange(null);
 
   const scoped = useMemo(() => {
     const term = normalize(search.trim());
@@ -233,6 +235,17 @@ export function CompetencyList({ competencies, goals, suggestions, isSelf, canAs
                           <TrendingUp aria-hidden /> Ver evolução
                         </Link>
                       </MenuItem>
+                      {c.canEdit ? (
+                        <>
+                          <MenuSeparator />
+                          <MenuItem onSelect={() => setChange({ mode: "edit", competency: c })}>
+                            <Pencil aria-hidden /> Editar competência
+                          </MenuItem>
+                          <MenuItem onSelect={() => setChange({ mode: "remove", competency: c })} className={DANGER_ITEM}>
+                            <Trash2 aria-hidden /> Remover competência
+                          </MenuItem>
+                        </>
+                      ) : null}
                     </MenuContent>
                   </Menu>
                 </li>
@@ -253,6 +266,8 @@ export function CompetencyList({ competencies, goals, suggestions, isSelf, canAs
           onClose={() => setOpenId(null)}
         />
       ) : null}
+      {change?.mode === "edit" ? <EditCompetencyDialog competency={change.competency} onOpenChange={closeChange} /> : null}
+      {change?.mode === "remove" ? <RemoveCompetencyDialog competency={change.competency} onOpenChange={closeChange} /> : null}
     </section>
   );
 }

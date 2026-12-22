@@ -61,13 +61,16 @@ Paginação por cursor: `?cursor=…&limit=…` → `{ items, nextCursor }`.
 | POST | `/api/v1/courses/:id/enroll` | autenticado | matrícula voluntária em curso publicado; devolve a próxima aula |
 | POST | `/api/v1/courses/:id/lessons/:lessonId/complete` | autenticado | conclui a aula (idempotente), recalcula o progresso e emite o certificado ao chegar a 100% |
 | POST | `/api/v1/development/pdis` | `development.pdi.manage` no escopo (nunca sobre si) | cria o PDI ativo `{ userId, title, periodStart, periodEnd }` (409 se já existir) |
+| PATCH | `/api/v1/development/pdis/:pdiId` | `development.pdi.manage` no escopo (nunca sobre si) | edita o PDI ativo `{ title?, periodStart?, periodEnd? }` (400 se não estiver ativo ou se o período ficar invertido) |
+| POST | `/api/v1/development/pdis/:pdiId/cancel` | idem | cancela o PDI ativo (409 se já não estiver): fica no histórico, só leitura |
 | POST | `/api/v1/development/pdis/:pdiId/goals` | idem | nova meta `{ title, description?, competencyId?, targetDate?, tags? }` (até 5 etiquetas de 24 caracteres, sem repetir) |
 | PATCH | `/api/v1/development/goals/:goalId` | idem | edita o objetivo (mesmos campos, todos opcionais) |
 | PUT | `/api/v1/development/pdis/:pdiId/mentor` | idem | mentoria do ciclo `{ mentorUserId \| null, mentorNote? }` (até 280 caracteres): colega ativo da empresa, nunca a própria pessoa; `null` remove |
 | POST | `/api/v1/development/goals/:goalId/actions` | idem | nova ação `{ title, type, dueDate?, ownerUserId? }` |
 | PATCH | `/api/v1/development/actions/:actionId` | liderança; titular só `status` (sem cancelar), `evidence`, `evidenceUrl` | atualiza status, prazo e evidência (`evidenceUrl` só `https://`) |
 | POST | `/api/v1/development/assessments` | `development.pdi.manage` no escopo (nunca sobre si) | registra avaliação `{ userId, competencyId, score 0..100, note? }`; a origem (manager/people) é definida pelo servidor |
-| GET / POST | `/api/v1/development/competencies` | autenticado / `development.pdi.manage` (TENANT) | catálogo de competências da empresa |
+| GET / POST | `/api/v1/development/competencies` | autenticado / `development.pdi.manage` (TENANT, ou a liderança com `userId` da equipe) | catálogo de competências da empresa; a nova guarda quem criou |
+| PATCH / DELETE | `/api/v1/development/competencies/:competencyId` | `development.pdi.manage`: TENANT em qualquer uma; a liderança só nas que criou (senão 403) | edita `{ name?, description?, category? }` (409 se o nome já existir entre as ativas) / remove (arquiva; 404 se já removida) |
 | GET / POST | `/api/v1/vacations` | autenticado | as próprias férias (períodos, saldo, prazos, histórico) / pede férias `{ startDate, days, abonoDays?, note? }` — regras em [vacations.md](vacations.md); nasce em análise |
 | POST | `/api/v1/vacations/:requestId/decision` | `vacation.approve` + gestão direta atual (ou `vacation.manage` TENANT); nunca as próprias | `{ decision: approve \| reject, note? }` (409 se já decidido) |
 | POST | `/api/v1/vacations/:requestId/cancel` | a pessoa (em análise), quem decide (antes do início) ou `vacation.manage` TENANT | `{ note? }`; os dias voltam ao saldo |
