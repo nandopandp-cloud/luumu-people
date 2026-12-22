@@ -2,6 +2,7 @@ import { AlarmClock, CalendarX2, ClipboardList, Plane, type LucideIcon } from "l
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { z } from "zod";
 import { Alert, Skeleton } from "@/design-system/components/feedback";
 import { LinkTabs } from "@/design-system/components/link-tabs";
 import { cn } from "@/design-system/cn";
@@ -41,26 +42,67 @@ function Kpi({ label, value, hint, icon: Icon, tone }: { label: string; value: n
   );
 }
 
+const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
 async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/ferias">["searchParams"] }) {
   const actor = await requirePermission("vacation.read");
-  const [team, sp] = await Promise.all([listTeamVacations(actor), searchParams]);
-  const raw = Array.isArray(sp.aba) ? sp.aba[0] : sp.aba;
+  const sp = await searchParams;
+  const rawScope = first(sp.escopo);
+  const rawArea = first(sp.area);
+  const team = await listTeamVacations(actor, {
+    scope: rawScope === "empresa" || rawScope === "times" ? rawScope : undefined,
+    orgUnitId: rawArea && z.uuid().safeParse(rawArea).success ? rawArea : undefined,
+  });
+  const raw = first(sp.aba);
   const tab: Tab = TABS.some((t) => t.value === raw) ? (raw as Tab) : "visao-geral";
+  const onlyWithoutHireDate = first(sp.filtro) === "sem-admissao";
+  /** Link que preserva escopo, área e aba (troca só o que for passado). */
+  const href = (next: { aba?: string | null; escopo?: string | null; area?: string | null; filtro?: string | null }) => {
+    const params = new URLSearchParams();
+    const state = { aba: tab === "visao-geral" ? null : tab, escopo: team.canSwitchScope ? team.scope : null, area: team.orgUnitId, filtro: null as string | null, ...next };
+    for (const [key, value] of Object.entries(state)) if (value) params.set(key, value);
+    const query = params.toString();
+    return (query ? `/gestao/ferias?${query}` : "/gestao/ferias") as Route;
+  };
   const managers = Object.fromEntries(team.members.map((m) => [m.id, m.managerName]));
   const withoutHireDate = team.members.filter((m) => !m.hireDate).length;
-  const onlyWithoutHireDate = (Array.isArray(sp.filtro) ? sp.filtro[0] : sp.filtro) === "sem-admissao";
+  const areaName = team.areas.find((a) => a.id === team.orgUnitId)?.name;
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-h1 font-extrabold tracking-[-0.02em] text-neutral-900">Férias</h1>
-          <p className="mt-1 text-body text-neutral-600">{team.tenantWide ? "Saldos, prazos e pedidos de férias de toda a empresa." : "Suas férias e as de quem está abaixo de você na gestão, em todas as áreas que você lidera."}</p>
+          <p className="mt-1 text-body text-neutral-600">
+            {team.scope === "empresa" ? "Saldos, prazos e pedidos de férias de toda a empresa." : "Suas férias e as dos times que você lidera, diretos e indiretos."}
+          </p>
         </div>
+        {team.canSwitchScope ? (
+          <LinkTabs
+            size="sm"
+            label="Alcance"
+            current={team.scope}
+            items={[
+              { value: "times", label: "Meus times", href: href({ escopo: "times", area: null }) },
+              { value: "empresa", label: "Empresa toda", href: href({ escopo: "empresa", area: null }) },
+            ]}
+          />
+        ) : null}
       </header>
-      <section aria-label="Indicadores de férias" className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+      {team.areas.length > 1 ? (
+        <LinkTabs
+          size="sm"
+          label="Áreas"
+          current={team.orgUnitId ?? "todas"}
+          items={[
+            { value: "todas", label: "Todas as áreas", href: href({ area: null }) },
+            ...team.areas.map((a) => ({ value: a.id, label: `${a.name} (${a.people})`, href: href({ area: a.id }) })),
+          ]}
+        />
+      ) : null}
+      <section aria-label={areaName ? `Indicadores de férias — ${areaName}` : "Indicadores de férias"} className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
         <Kpi label="Férias vencidas" value={team.kpis.expired} hint="pessoas com prazo encerrado" icon={CalendarX2} tone="bg-red-100 text-red-700" />
         <Kpi label="A vencer" value={team.kpis.expiring} hint="último início em até 60 dias" icon={AlarmClock} tone="bg-orange-100 text-orange-700" />
-        <Kpi label="Pedidos em análise" value={team.kpis.pending} hint="aguardando a gestão direta" icon={ClipboardList} tone="bg-yellow-100 text-yellow-800" />
+        <Kpi label="Pedidos em análise" value={team.kpis.pending} hint="aguardando decisão" icon={ClipboardList} tone="bg-yellow-100 text-yellow-800" />
         <Kpi label="Em férias agora" value={team.kpis.onVacation} hint={`${team.kpis.upcoming} saem nos próximos 30 dias`} icon={Plane} tone="bg-blue-100 text-blue-700" />
       </section>
       {withoutHireDate ? (
@@ -68,7 +110,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
           tone="warning"
           title={withoutHireDate === 1 ? "1 pessoa está sem data de admissão" : `${withoutHireDate} pessoas estão sem data de admissão`}
           action={
-            <Link href={"/gestao/ferias?filtro=sem-admissao" as Route} className="text-body-sm font-semibold text-purple-600 underline-offset-2 hover:underline">
+            <Link href={href({ aba: null, filtro: "sem-admissao" })} className="text-body-sm font-semibold text-purple-600 underline-offset-2 hover:underline">
               Ver quem falta
             </Link>
           }
@@ -80,9 +122,11 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
         variant="soft"
         label="Seções das férias"
         current={tab}
-        items={TABS.map((t) => ({ ...t, label: t.value === "solicitacoes" && team.kpis.pending ? `${t.label} (${team.kpis.pending})` : t.label, href: (t.value === "visao-geral" ? "/gestao/ferias" : `/gestao/ferias?aba=${t.value}`) as Route }))}
+        items={TABS.map((t) => ({ ...t, label: t.value === "solicitacoes" && team.kpis.pending ? `${t.label} (${team.kpis.pending})` : t.label, href: href({ aba: t.value === "visao-geral" ? null : t.value }) }))}
       />
-      {tab === "visao-geral" ? <VacationTeamTable key={onlyWithoutHireDate ? "sem-admissao" : "todos"} members={team.members} today={team.today} initialFilter={onlyWithoutHireDate ? "sem-admissao" : "todos"} /> : null}
+      {tab === "visao-geral" ? (
+        <VacationTeamTable key={`${team.scope}-${team.orgUnitId}-${onlyWithoutHireDate}`} members={team.members} today={team.today} initialFilter={onlyWithoutHireDate ? "sem-admissao" : "todos"} />
+      ) : null}
       {tab === "solicitacoes" ? <PendingRequests requests={team.pending} managers={managers} /> : null}
       {tab === "mapa" ? <VacationMap members={team.members} entries={team.calendar} today={team.today} /> : null}
     </div>

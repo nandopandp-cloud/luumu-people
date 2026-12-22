@@ -143,7 +143,7 @@ export function VacationTeamTable({ members, today, initialFilter = "todos" }: {
                   </Td>
                   <Td data-label="Situação">
                     <span className="flex flex-wrap gap-1.5">
-                      {!m.hireDate ? <Badge tone="neutral">Sem data de admissão</Badge> : !m.applicable ? <Badge tone="neutral">Não se aplica</Badge> : status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
+                      {!m.hireDate ? <Badge tone="neutral">Sem data de admissão</Badge> : status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
                       {m.onVacation ? <Badge tone="blue">Em férias</Badge> : null}
                       {m.pendingRequests ? <Badge tone="yellow">{plural(m.pendingRequests, "pedido", "pedidos")} em análise</Badge> : null}
                     </span>
@@ -211,7 +211,7 @@ export function PendingRequests({ requests, managers }: { requests: TeamVacation
                 </p>
                 <p className="text-caption text-neutral-600">
                   Pedido em {r.createdAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}
-                  {r.canDecide ? "" : ` · aguardando ${managers[r.userId] ?? "a gestão direta"}`}
+                  {r.canDecide ? "" : ` · aguardando ${managers[r.userId] ?? "o time de Gente & Gestão"}`}
                 </p>
                 {r.note ? <p className="mt-1 max-w-xl text-body-sm text-neutral-700">“{r.note}”</p> : null}
                 {r.exceedsDeadline ? (

@@ -15,7 +15,7 @@ Código: regras em `src/lib/vacations.ts` (funções puras, usadas no servidor e
 | Abono pecuniário | vender até **10 dias** (1/3) por período, numa única parte |
 | Início | de **segunda a quinta-feira** (vedado nos dois dias antes do repouso semanal e no domingo) |
 | Antecedência | pedido com pelo menos **30 dias** antes do início |
-| Contratos | CLT, aprendiz e estágio (recesso, Lei 11.788). PJ e temporário: "não se aplica" |
+| Contratos | **todos** (CLT, PJ, estágio, aprendiz, temporário), com as mesmas regras — decisão de produto (dez/2026): o PJ recebe férias como o CLT. Basta a data de admissão |
 
 Simplificações conscientes: não há calendário de feriados (a regra dos dois dias antes de feriado não é checada), o direito é sempre de 30 dias (redução por faltas, art. 130, não é calculada) e o prazo do abono (pedir até 15 dias antes do fim do período aquisitivo) não é checado.
 
@@ -36,7 +36,7 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 
 ## Fluxos
 
-1. **Pedir (colaborador, `/ferias`).** Só depois de 12 meses de empresa e com gestor(a) cadastrado(a). O pedido debita o período **mais antigo com saldo** (vencidos primeiro) e nasce **em análise**. O formulário mostra as regras ao vivo (retorno, saldo depois, aviso de "termina depois do prazo").
+1. **Pedir (colaborador, `/ferias`).** Qualquer pessoa, de qualquer nível hierárquico e contrato, depois de 12 meses de empresa. O botão **Solicitar férias** aparece sempre; quando ainda não dá para pedir, explica o motivo e o que destrava (admissão a informar, data dos 12 meses, próximo período). Quem não tem gestão direta (topo da hierarquia) pede ao **G&G/Administrador**, que decide. O pedido debita o período **mais antigo com saldo** (vencidos primeiro) e nasce **em análise**. O formulário mostra as regras ao vivo (retorno, saldo depois, aviso de "termina depois do prazo").
 2. **Decidir (gestão direta).** Quem aprova ou recusa é a gestão **direta atual** da pessoa (`manager_relationships`), com `vacation.approve`. G&G e Administrador (`vacation.manage` na empresa toda) também decidem, para cobrir ausências. A gestão indireta acompanha, mas não decide. Ninguém decide as próprias férias.
 3. **Cancelar.** A pessoa cancela o próprio pedido enquanto está em análise; quem decide cancela férias aprovadas antes do início; o G&G cancela a qualquer tempo (correção). Os dias voltam ao saldo.
 4. **Lançar (gestão direta ou G&G, `/gestao/ferias/[userId]`).** Para migrar o histórico da planilha ou registrar férias acertadas fora da plataforma: escolhe o período aquisitivo, e o lançamento entra **aprovado** em nome de quem lançou. Só valem datas, saldo e sobreposição (o histórico pode não seguir as regras de pedido). A gestão indireta não lança. Nunca para si.
@@ -56,7 +56,7 @@ Exemplo: a coordenação vê o próprio time; a gerência vê a coordenação e 
 
 Gestão (`vacation.approve`) decide, lança o histórico e informa a admissão em branco **somente** de quem tem nela a gestão direta atual.
 
-Fora do escopo, 404. Na gestão (`/gestao/ferias`): indicadores (vencidas, a vencer, pedidos em análise, em férias agora), abas **Pessoas** (busca e filtros por situação), **Pedidos em análise** e **Mapa de férias** (ano a ano, aprovadas e em análise).
+Fora do escopo, 404. Na gestão (`/gestao/ferias`), quem lidera abre em **Meus times** (a própria pessoa + a cadeia abaixo dela); G&G/Administrador que também lidera alterna para **Empresa toda** (`?escopo=empresa`), e quem tem esse alcance sem liderar ninguém abre direto na empresa. Quem lidera mais de uma área (ex.: Produto e Design; Engenharia e Suporte) vê abas **por área** (`?area=`), com as áreas da lotação atual das pessoas do escopo; indicadores, pessoas, pedidos e mapa seguem a área escolhida. Depois: indicadores (vencidas, a vencer, pedidos em análise, em férias agora), abas **Pessoas** (busca e filtros por situação), **Pedidos em análise** e **Mapa de férias** (ano a ano, aprovadas e em análise).
 
 ## Garantias no banco (0047)
 

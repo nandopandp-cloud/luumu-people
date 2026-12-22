@@ -26,9 +26,6 @@ export const VACATION_RULES = {
   minAdvanceDays: 30,
 } as const;
 
-/** Contratos com férias controladas na plataforma (estágio: recesso, Lei 11.788). */
-export const VACATION_CONTRACTS = ["clt", "apprentice", "intern"] as const;
-
 export type VacationEntryStatus = "pending" | "approved" | "rejected" | "cancelled";
 
 export type VacationEntry = {

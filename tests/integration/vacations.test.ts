@@ -222,6 +222,47 @@ describe("controle de férias", () => {
     expect(helena.periods[0]!.start).toBe("2023-04-10");
   });
 
+  it("qualquer nível e contrato pede férias; sem gestão direta (topo), o G&G decide", async () => {
+    const { db } = await testDatabase();
+    const marina = await idOf("marina");
+    // CEO, PJ e sem gestão direta.
+    await db.execute(sql`update employee_profiles set contract_type = 'pj' where user_id = ${marina}`);
+    const overview = await getVacationOverview(await actorOf("marina"));
+    expect(overview).toMatchObject({ applicable: true, canRequest: true, manager: null });
+    const days = overview.debitPeriod!.availableDays;
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("marina"), body: { startDate: monday(addDays(today, 45)), days } });
+    expect(res.status).toBe(201);
+    // Ninguém da cadeia decide (não há); o G&G vê e decide, na visão da empresa toda.
+    const gg = await listTeamVacations(await actorOf("juliana"));
+    expect(gg.pending.find((p) => p.id === res.json.id)).toMatchObject({ canDecide: true });
+    const ok = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("juliana"), params: { requestId: res.json.id }, body: { decision: "approve" } });
+    expect(ok.status).toBe(200);
+  });
+
+  it("gestão: quem lidera abre em Meus times (todas as áreas que lidera); G&G/Admin alterna para a empresa", async () => {
+    // Carla (Head, Produto) lidera Growth e Plataforma: três áreas, contando a dela.
+    const carla = await listTeamVacations(await actorOf("carla"));
+    expect(carla).toMatchObject({ scope: "times", canSwitchScope: false });
+    expect(carla.areas.map((a) => a.name)).toEqual(["Growth", "Plataforma", "Produto"]);
+    const growth = carla.areas.find((a) => a.name === "Growth")!;
+    const filtered = await call(teamRoute.GET, { path: `/x?area=${growth.id}`, cookie: await cookie("carla") });
+    expect(filtered.status).toBe(200);
+    expect(filtered.json.members.map((m: { name: string }) => m.name).sort()).toEqual(["Camila Oliveira", "Fernando Santos", "Gabriel Rocha"]);
+    // Gestor sem alcance da empresa não força o escopo "empresa".
+    const forced = await call(teamRoute.GET, { path: "/x?escopo=empresa", cookie: await cookie("carla") });
+    expect(forced.json.scope).toBe("times");
+    expect((await call(teamRoute.GET, { path: "/x?area=nao-e-uuid", cookie: await cookie("carla") })).status).toBe(400);
+
+    // Patrícia (G&G) lidera a equipe de Gente & Gestão: abre nos times dela e alterna para a empresa.
+    const patricia = await listTeamVacations(await actorOf("patricia"));
+    expect(patricia).toMatchObject({ scope: "times", canSwitchScope: true, tenantWide: true });
+    expect(patricia.members.map((m) => m.name)).not.toContain("Carla Mendes");
+    const company = await listTeamVacations(await actorOf("patricia"), { scope: "empresa" });
+    expect(company.members.map((m) => m.name)).toContain("Carla Mendes");
+    // Juliana (G&G) não lidera ninguém: abre na empresa toda.
+    expect(await listTeamVacations(await actorOf("juliana"))).toMatchObject({ scope: "empresa", canSwitchScope: false });
+  });
+
   it("colegas da mesma área: só as datas das férias aprovadas, sem saldo nem pedidos", async () => {
     const res = await call(peersRoute.GET, { path: "/x", cookie: await cookie("fernando") });
     expect(res.status).toBe(200);

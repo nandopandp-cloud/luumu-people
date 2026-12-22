@@ -72,7 +72,7 @@ Paginação por cursor: `?cursor=…&limit=…` → `{ items, nextCursor }`.
 | POST | `/api/v1/vacations/:requestId/decision` | `vacation.approve` + gestão direta atual (ou `vacation.manage` TENANT); nunca as próprias | `{ decision: approve \| reject, note? }` (409 se já decidido) |
 | POST | `/api/v1/vacations/:requestId/cancel` | a pessoa (em análise), quem decide (antes do início) ou `vacation.manage` TENANT | `{ note? }`; os dias voltam ao saldo |
 | POST | `/api/v1/vacations/records` | `vacation.approve` + gestão direta atual (ou `vacation.manage` TENANT), nunca para si | lança férias aprovadas `{ userId, startDate, days, abonoDays?, acquisitionStart?, note? }` (histórico) |
-| GET | `/api/v1/vacations/team` | `vacation.read` | a própria pessoa + quem está no escopo (Gestor: cadeia de gestão), com situação, pedidos em análise, mapa e indicadores |
+| GET | `/api/v1/vacations/team?escopo=&area=` | `vacation.read` | a própria pessoa + o time (`escopo=times`, padrão de quem lidera: cadeia de gestão) ou a empresa (`escopo=empresa`, só com alcance TENANT), com áreas, situação, pedidos em análise, mapa e indicadores; `area` filtra uma área do escopo |
 | GET | `/api/v1/vacations/people/:userId` | `vacation.read` no escopo (fora: 404) | férias de uma pessoa |
 | PATCH | `/api/v1/vacations/people/:userId` | `vacation.approve` + gestão direta atual com a data em branco (ou `vacation.manage` TENANT); nunca a própria | data de admissão `{ hireDate }` (não futura); 409 com férias lançadas ou em análise; auditado como `people.updated` |
 | GET | `/api/v1/vacations/peers` | autenticado | colegas da mesma área (lotação atual) e as datas das férias **aprovadas** deles, do ano passado em diante — sem saldo, pedidos ou comentários |

@@ -57,6 +57,14 @@ test.describe("Férias", () => {
     // As próprias férias junto com as do time (Growth e Plataforma, pela hierarquia).
     await expect(page.getByRole("row").filter({ hasText: "Carla Mendes" }).getByText("Você")).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "Lucas Ferreira" })).toBeVisible();
+    // Lidera mais de uma área: abas por área (Growth, Plataforma e a própria, Produto).
+    await page.getByRole("link", { name: /^Growth \(\d+\)$/ }).click();
+    await expect(page.getByRole("row").filter({ hasText: "Lucas Ferreira" })).toHaveCount(0);
+    await expect(page.getByRole("row").filter({ hasText: "Gabriel Rocha" })).toBeVisible();
+    await page.getByRole("link", { name: "Todas as áreas" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "Lucas Ferreira" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Todas as áreas" })).toHaveAttribute("aria-current", "page");
+    await page.waitForTimeout(400); // fim da transição de cor das abas (o axe mede o contraste)
     await expectAccessible(page);
 
     await page.getByRole("link", { name: /Pedidos em análise/ }).click();

@@ -161,7 +161,7 @@ export function RequestVacationButton({ period, entries, today, managerName }: {
       title="Solicitar férias"
       description={
         <>
-          Debita o período aquisitivo de {dateRange(period.start, period.end)}. {managerName ? `${managerName} recebe o pedido para aprovar.` : "Sua gestão direta recebe o pedido para aprovar."}
+          Debita o período aquisitivo de {dateRange(period.start, period.end)}. {managerName ? `${managerName} recebe o pedido para aprovar.` : "Como você não tem gestão direta cadastrada, o time de Gente & Gestão recebe o pedido para aprovar."}
         </>
       }
       trigger={
@@ -395,6 +395,30 @@ export function HireDateButton({ userId, personName, value, today }: { userId: s
         <Field label="Data de admissão">{({ id }) => <DatePicker id={id} value={date} onChange={setDate} max={today} />}</Field>
         <Footer pending={pending} onCancel={() => setOpen(false)} label="Salvar" disabled={!date} />
       </form>
+    </Modal>
+  );
+}
+
+/** "Solicitar férias" para quem ainda não pode pedir: o botão continua lá e explica o motivo e o próximo passo. */
+export function RequestUnavailableButton({ reason }: { reason: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Modal
+      open={open}
+      onOpenChange={setOpen}
+      title="Ainda não dá para pedir férias"
+      description={reason}
+      trigger={
+        <Button>
+          <CalendarPlus aria-hidden /> Solicitar férias
+        </Button>
+      }
+    >
+      <div className="flex justify-end">
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Entendi
+        </Button>
+      </div>
     </Modal>
   );
 }

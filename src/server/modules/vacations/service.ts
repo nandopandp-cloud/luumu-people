@@ -10,7 +10,6 @@ import {
   periodToDebit,
   todayInBrazil,
   validateVacation,
-  VACATION_CONTRACTS,
   type AcquisitionPeriod,
   type PeriodStatus,
   type VacationEntry,
@@ -19,7 +18,7 @@ import {
 import { recordAudit, type AuditAction } from "@/server/audit/audit";
 import type { AuthenticatedActor } from "@/server/auth/session";
 import { can, hasPermissionAnywhere, hasTenantWide } from "@/server/authz/policy";
-import { accessibleUsersCondition, dbScopeResolver } from "@/server/authz/resolver";
+import { accessibleUsersCondition, dbScopeResolver, directReportsSql, teamTreeSql } from "@/server/authz/resolver";
 import * as s from "@/server/db/schema";
 import { withTenant, type Tx } from "@/server/db/tenant";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http/errors";
@@ -30,7 +29,8 @@ import type { VacationCancelInput, VacationDecisionInput, VacationHireDateInput,
  *  - VER as férias de alguém: a própria pessoa, ou vacation.read no escopo (Gestor: a cadeia
  *    de gestão abaixo dela, em qualquer área). Colegas da mesma área veem só as DATAS das
  *    férias aprovadas uns dos outros (listPeerVacations).
- *  - PEDIR: só a própria pessoa, com 12 meses de casa e saldo (regras em src/lib/vacations.ts).
+ *  - PEDIR: só a própria pessoa, de qualquer nível e contrato, com 12 meses de casa e saldo
+ *    (regras em src/lib/vacations.ts). Sem gestão direta (topo da hierarquia), o G&G decide.
  *  - APROVAR/RECUSAR: a gestão DIRETA atual (vacation.approve) ou o G&G/Administrador
  *    (vacation.manage na empresa toda). Nunca as próprias férias.
  *  - LANÇAR (histórico ou férias acertadas): a gestão DIRETA atual ou o G&G/Administrador
@@ -82,6 +82,7 @@ type PersonRow = {
   name: string;
   image: string | null;
   position: string | null;
+  orgUnitId: string | null;
   orgUnit: string | null;
   hireDate: string | null;
   contractType: string | null;
@@ -91,7 +92,7 @@ type PersonRow = {
 
 function peopleSql(where: SQL): SQL {
   return sql`
-    select u.id, u.name, u.image, p.name as position, ou.name as "orgUnit",
+    select u.id, u.name, u.image, p.name as position, ou.id as "orgUnitId", ou.name as "orgUnit",
            ep.hire_date::text as "hireDate", ep.contract_type as "contractType",
            mr.manager_id as "managerId", m.name as "managerName"
     from users u
@@ -139,7 +140,8 @@ async function loadEntries(tx: Tx, userCondition: SQL): Promise<EntryRow[]> {
   }));
 }
 
-const isApplicable = (person: PersonRow) => Boolean(person.hireDate) && (VACATION_CONTRACTS as readonly string[]).includes(person.contractType ?? "clt");
+/** Todo contrato tem férias controladas (PJ e estágio com as mesmas regras da CLT): basta a admissão. */
+const isApplicable = (person: PersonRow) => Boolean(person.hireDate);
 const activeEntries = (entries: EntryRow[]) => entries.filter((e) => e.status === "pending" || e.status === "approved");
 
 export type VacationRequestView = Omit<EntryRow, "userId"> & {
@@ -218,6 +220,7 @@ export type TeamVacationMember = {
   name: string;
   image: string | null;
   position: string | null;
+  orgUnitId: string | null;
   orgUnit: string | null;
   managerName: string | null;
   hireDate: string | null;
@@ -242,18 +245,40 @@ export type TeamVacationEntry = Pick<EntryRow, "id" | "userId" | "startDate" | "
   exceedsDeadline: boolean;
 };
 
+export type TeamVacationScope = "times" | "empresa";
+export type TeamVacationFilter = { scope?: TeamVacationScope; orgUnitId?: string };
+
 /**
- * A própria pessoa + quem está no escopo de vacation.read (Gestor: a cadeia de gestão
- * abaixo dela, em qualquer área; G&G/Administrador: a empresa toda), com a situação das
- * férias, pedidos em análise e o mapa.
+ * A própria pessoa + o time dela, com a situação das férias, pedidos em análise e o mapa.
+ *  - "times": a cadeia de gestão abaixo da pessoa (liderados diretos e indiretos), em
+ *    todas as áreas que ela lidera. É a visão padrão de quem lidera alguém.
+ *  - "empresa": só com vacation.read na empresa toda (G&G/Administrador); é a visão padrão
+ *    de quem tem esse alcance e não lidera ninguém.
+ * `areas` lista as áreas (lotação atual) das pessoas no escopo; `orgUnitId` filtra uma delas.
  */
-export async function listTeamVacations(actor: AuthenticatedActor) {
+export async function listTeamVacations(actor: AuthenticatedActor, filter: TeamVacationFilter = {}) {
   return withTenant(actor, async (tx) => {
-    const scope = accessibleUsersCondition(actor, "vacation.read", sql`u.id`);
-    const people = rows<PersonRow>(await tx.execute(peopleSql(sql`u.status = 'active' and (u.id = ${actor.userId} or ${scope})`)));
+    const tenantWide = hasTenantWide(actor, "vacation.read");
+    const [lead] = rows<{ leads: boolean }>(await tx.execute(sql`select exists(select 1 from ${directReportsSql(actor.userId)} d(user_id)) as leads`));
+    const leads = Boolean(lead?.leads);
+    const scope: TeamVacationScope = tenantWide && (filter.scope === "empresa" || (!filter.scope && !leads)) ? "empresa" : "times";
+    // Fora do alcance da empresa toda, o escopo da permissão (TEAM_TREE do Gestor) já é a cadeia.
+    const inScope = (column: SQL) =>
+      scope === "empresa" ? sql`true` : tenantWide ? sql`${column} in ${teamTreeSql(actor.userId)}` : accessibleUsersCondition(actor, "vacation.read", column);
+    const all = rows<PersonRow>(await tx.execute(peopleSql(sql`u.status = 'active' and (u.id = ${actor.userId} or ${inScope(sql`u.id`)})`)));
+    const areaCounts = new Map<string, { id: string; name: string; people: number }>();
+    for (const p of all) {
+      if (!p.orgUnitId) continue;
+      const area = areaCounts.get(p.orgUnitId) ?? { id: p.orgUnitId, name: p.orgUnit ?? "", people: 0 };
+      area.people += 1;
+      areaCounts.set(p.orgUnitId, area);
+    }
+    const areas = [...areaCounts.values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    const orgUnitId = filter.orgUnitId && areaCounts.has(filter.orgUnitId) ? filter.orgUnitId : null;
+    const people = orgUnitId ? all.filter((p) => p.orgUnitId === orgUnitId) : all;
     const today = todayInBrazil();
-    const entryScope = accessibleUsersCondition(actor, "vacation.read", sql`v.user_id`);
-    const entries = await loadEntries(tx, sql`(v.user_id = ${actor.userId} or ${entryScope})`);
+    const ids = people.map((p) => p.id);
+    const entries = ids.length ? await loadEntries(tx, sql`v.user_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`) : [];
     const reports = await directReports(tx, actor);
     const byUser = new Map<string, EntryRow[]>();
     for (const e of entries) byUser.set(e.userId, [...(byUser.get(e.userId) ?? []), e]);
@@ -275,6 +300,7 @@ export async function listTeamVacations(actor: AuthenticatedActor) {
         name: person.name,
         image: person.image,
         position: person.position,
+        orgUnitId: person.orgUnitId,
         orgUnit: person.orgUnit,
         managerName: person.managerName,
         hireDate: person.hireDate,
@@ -330,7 +356,12 @@ export async function listTeamVacations(actor: AuthenticatedActor) {
         onVacation: members.filter((m) => m.onVacation).length,
         upcoming: members.filter((m) => !m.onVacation && m.nextVacation && m.nextVacation.startDate <= in30).length,
       },
-      tenantWide: hasTenantWide(actor, "vacation.read"),
+      tenantWide,
+      scope,
+      /** G&G/Administrador que também lidera alguém alterna entre "Meus times" e "Empresa toda". */
+      canSwitchScope: tenantWide && leads,
+      areas,
+      orgUnitId,
       canManage: hasTenantWide(actor, "vacation.manage"),
     };
   });
@@ -418,7 +449,7 @@ async function loadPerson(tx: Tx, userId: string) {
 export async function requestVacation(actor: AuthenticatedActor, input: VacationRequestInput, meta: Meta) {
   return withTenant(actor, async (tx) => {
     const person = await loadPerson(tx, actor.userId);
-    if (!isApplicable(person)) throw forbidden("O seu tipo de contrato não tem férias controladas na plataforma. Fale com o time de Gente & Gestão.");
+    if (!isApplicable(person)) throw badRequest("Sua data de admissão ainda não foi informada. Sua gestão direta (ou o time de Gente & Gestão) informa, e aí seu saldo aparece.");
     const today = todayInBrazil();
     const entries = await loadEntries(tx, sql`v.user_id = ${actor.userId}`);
     const periods = acquisitionPeriods(person.hireDate!, today, entries);
@@ -430,7 +461,6 @@ export async function requestVacation(actor: AuthenticatedActor, input: Vacation
     const active = activeEntries(entries);
     const problem = validateVacation(input, { period, periodEntries: active.filter((e) => e.acquisitionStart === period.start), personEntries: active, today, mode: "request" });
     if (problem) throw badRequest(problem);
-    if (!person.managerId) throw badRequest("Você ainda não tem gestor(a) cadastrado(a) para aprovar o pedido. Fale com o time de Gente & Gestão.");
     const row = await insertEntry(tx, {
       tenantId: actor.tenantId,
       userId: actor.userId,

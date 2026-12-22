@@ -52,16 +52,8 @@ export function VacationOverviewView({ overview, actions, setup }: { overview: V
               ? "Seu saldo e seus prazos de férias aparecem assim que sua gestão direta informar a sua data de admissão."
               : "Informe a data de admissão para calcular os períodos aquisitivos, o saldo e os prazos. Depois, lance as férias que já foram tiradas."
           }
-          action={setup}
+          action={setup ?? actions}
         />
-      </Card>
-    );
-  }
-
-  if (!overview.applicable) {
-    return (
-      <Card>
-        <EmptyState title="Férias não controladas na plataforma" description="Este tipo de contrato não tem férias controladas aqui. Fale com o time de Gente & Gestão." />
       </Card>
     );
   }
@@ -220,7 +212,7 @@ function RulesCard({ managerName, self }: { managerName: string | null; self: bo
           <strong className="text-neutral-900">Quando pedir:</strong> depois de 12 meses de empresa, com pelo menos {R.minAdvanceDays} dias de antecedência.
         </li>
         <li>
-          <strong className="text-neutral-900">Quem aprova:</strong> {managerName ? `${managerName}, ${self ? "sua" : "a"} gestão direta.` : `a gestão direta${self ? " (ainda não cadastrada — fale com o G&G)" : ""}.`}
+          <strong className="text-neutral-900">Quem aprova:</strong> {managerName ? `${managerName}, ${self ? "sua" : "a"} gestão direta.` : "o time de Gente & Gestão (sem gestão direta cadastrada)."}
         </li>
         <li>
           <strong className="text-neutral-900">Dividir:</strong> em até {R.maxParts} partes — uma com {R.mainPartMinDays} dias ou mais e as outras com pelo menos {R.partMinDays}.

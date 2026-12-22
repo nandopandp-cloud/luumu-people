@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Skeleton } from "@/design-system/components/feedback";
 import { PageHero } from "@/features/page/page-hero";
-import { RequestVacationButton } from "@/features/vacations/actions";
+import { RequestUnavailableButton, RequestVacationButton } from "@/features/vacations/actions";
+import { brDate } from "@/features/vacations/labels";
 import { VacationOverviewView } from "@/features/vacations/overview";
 import { VacationMap } from "@/features/vacations/team";
 import { requireActor } from "@/server/dal";
-import { getVacationOverview, listPeerVacations } from "@/server/modules/vacations/service";
+import { getVacationOverview, listPeerVacations, type VacationOverview } from "@/server/modules/vacations/service";
 
 export const metadata: Metadata = { title: "Férias" };
 
@@ -32,7 +33,9 @@ async function Content() {
         actions={
           overview.canRequest && overview.debitPeriod ? (
             <RequestVacationButton period={overview.debitPeriod} entries={overview.entries} today={overview.today} managerName={overview.manager?.name ?? null} />
-          ) : null
+          ) : (
+            <RequestUnavailableButton reason={unavailableReason(overview)} />
+          )
         }
       />
       {peers.orgUnit && peers.members.length ? (
@@ -47,4 +50,15 @@ async function Content() {
       ) : null}
     </div>
   );
+}
+
+/** Por que ainda não dá para pedir, e o que destrava. */
+function unavailableReason(overview: VacationOverview) {
+  if (overview.missingHireDate) {
+    const who = overview.manager?.name ? `${overview.manager.name}, sua gestão direta,` : "O time de Gente & Gestão";
+    return `Sua data de admissão ainda não foi informada. ${who} precisa informá-la; aí seu saldo e seus prazos aparecem aqui e você já pode pedir.`;
+  }
+  if (!overview.eligible && overview.eligibleFrom) return `Você poderá pedir a partir de ${brDate(overview.eligibleFrom)}, quando completar 12 meses de empresa.`;
+  const next = overview.periods.find((p) => p.status === "accruing");
+  return `Você não tem saldo para pedir agora: todo o saldo já foi pedido ou tirado.${next ? ` Seu próximo período de 30 dias completa em ${brDate(next.acquiredOn)}.` : ""}`;
 }
