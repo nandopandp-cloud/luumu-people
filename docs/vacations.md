@@ -1,0 +1,67 @@
+# Controle de férias
+
+Substitui a planilha de controle de férias usada pelos times (aba "Controle de férias", uma linha por pessoa e por ano, e aba "Mapa de férias"). O que a planilha calculava à mão — fim do período aquisitivo, limite para começar, dias faltantes e situação — a plataforma **deriva** da data de admissão e das férias registradas.
+
+Código: regras em `src/lib/vacations.ts` (funções puras, usadas no servidor e no formulário), serviço em `src/server/modules/vacations`, telas em `src/features/vacations`, tabela `vacation_requests` (migrations 0046 e 0047).
+
+## Conceitos (CLT, arts. 129–145)
+
+| Termo | Regra na plataforma |
+|---|---|
+| Período aquisitivo | cada 12 meses de empresa, contados da admissão (`employee_profiles.hire_date`). Ao completar, a pessoa ganha **30 dias** |
+| Período concessivo (prazo) | os 12 meses seguintes. As férias precisam terminar até o último dia dele |
+| Último início | o último dia em que dá para começar e ainda tirar todo o saldo dentro do prazo |
+| Fracionamento | até **3 partes** por período: uma com **14 dias ou mais**, as outras com **5 ou mais** |
+| Abono pecuniário | vender até **10 dias** (1/3) por período, numa única parte |
+| Início | de **segunda a quinta-feira** (vedado nos dois dias antes do repouso semanal e no domingo) |
+| Antecedência | pedido com pelo menos **30 dias** antes do início |
+| Contratos | CLT, aprendiz e estágio (recesso, Lei 11.788). PJ e temporário: "não se aplica" |
+
+Simplificações conscientes: não há calendário de feriados (a regra dos dois dias antes de feriado não é checada), o direito é sempre de 30 dias (redução por faltas, art. 130, não é calculada) e o prazo do abono (pedir até 15 dias antes do fim do período aquisitivo) não é checado.
+
+## Situação de cada período
+
+| Situação | Quando |
+|---|---|
+| Em aquisição | os 12 meses ainda estão correndo |
+| Disponíveis | adquirido, com saldo, prazo confortável |
+| A vencer | com saldo e o último início está a até **60 dias** |
+| Vencidas | o prazo terminou com saldo (a empresa paga em dobro) |
+| Planejadas | todo o saldo aprovado, com parte ainda por vir |
+| Concluídas | todo o saldo gozado |
+
+A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer > disponíveis > planejadas > concluídas > em aquisição). Nada disso é gravado.
+
+**Início do controle.** Períodos cujo prazo terminou antes do início do controle e sem lançamentos não aparecem (a empresa controlava fora da plataforma; mostrá-los como vencidos seria falso). O início fica em `organizations.settings.vacationsTrackingSince`; sem valor, é a data de criação da empresa. G&G e Administrador mudam em **Férias → Controle desde**.
+
+## Fluxos
+
+1. **Pedir (colaborador, `/ferias`).** Só depois de 12 meses de empresa e com gestor(a) cadastrado(a). O pedido debita o período **mais antigo com saldo** (vencidos primeiro) e nasce **em análise**. O formulário mostra as regras ao vivo (retorno, saldo depois, aviso de "termina depois do prazo").
+2. **Decidir (gestão direta).** Quem aprova ou recusa é a gestão **direta atual** da pessoa (`manager_relationships`), com `vacation.approve`. G&G e Administrador (`vacation.manage` na empresa toda) também decidem, para cobrir ausências. A gestão indireta acompanha, mas não decide. Ninguém decide as próprias férias.
+3. **Cancelar.** A pessoa cancela o próprio pedido enquanto está em análise; quem decide cancela férias aprovadas antes do início; o G&G cancela a qualquer tempo (correção). Os dias voltam ao saldo.
+4. **Lançar (G&G, `/gestao/ferias/[userId]`).** Para migrar o histórico da planilha ou registrar férias acertadas fora da plataforma: escolhe o período aquisitivo, e o lançamento entra **aprovado** em nome de quem lançou. Só valem datas, saldo e sobreposição (o histórico pode não seguir as regras de pedido). Nunca para si.
+
+## Quem vê o quê
+
+| Papel | Acesso |
+|---|---|
+| Colaborador | as próprias férias (`/ferias`) |
+| Gestor | `vacation.read` na árvore da equipe; `vacation.approve` (decide só a equipe direta) |
+| Editor | `vacation.read` na empresa toda, **sem decidir nem lançar** (decisão de produto de dez/2026: exceção à regra "Editor não vê dados de pessoas") |
+| G&G / People, Administrador | `vacation.read`, `vacation.approve`, `vacation.manage` na empresa toda |
+
+Fora do escopo, 404. Na gestão (`/gestao/ferias`): indicadores (vencidas, a vencer, pedidos em análise, em férias agora), abas **Pessoas** (busca e filtros por situação), **Pedidos em análise** e **Mapa de férias** (ano a ano, aprovadas e em análise).
+
+## Garantias no banco (0047)
+
+- RLS por tenant; pedidos e lançamentos só em nome de quem está logado (`requested_by`).
+- Ciclo fechado por trigger (`app.vacation_requests_guard`): `pending → approved | rejected | cancelled`, `approved → cancelled`; recusado e cancelado são finais; a decisão gravada não muda; decisão e cancelamento só em nome próprio.
+- Nenhuma parte pendente ou aprovada se sobrepõe a outra da mesma pessoa (checagem serializada por pessoa).
+- CHECKs: 1–30 dias, abono 0–10, `end_date = start_date + days - 1`, ninguém decide as próprias férias, lançamento do G&G nasce aprovado.
+- Sem `DELETE`: o histórico não se apaga. Auditoria: `vacation.requested`, `vacation.recorded`, `vacation.approved`, `vacation.rejected`, `vacation.cancelled`.
+
+## Próximos passos
+
+- Notificar a gestão de um pedido novo e a pessoa da decisão (sino e e-mail).
+- Calendário de feriados por empresa/localidade.
+- Exportação CSV (`reports.export`) e importação em lote do histórico da planilha.

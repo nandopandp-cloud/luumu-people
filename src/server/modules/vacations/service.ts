@@ -1,0 +1,519 @@
+import "server-only";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import {
+  acquisitionPeriods,
+  addDays,
+  eligibleFrom,
+  endDateOf,
+  exceedsDeadline,
+  overallStatus,
+  periodToDebit,
+  todayInBrazil,
+  validateVacation,
+  VACATION_CONTRACTS,
+  type AcquisitionPeriod,
+  type PeriodStatus,
+  type VacationEntry,
+  type VacationEntryStatus,
+} from "@/lib/vacations";
+import { recordAudit, type AuditAction } from "@/server/audit/audit";
+import type { AuthenticatedActor } from "@/server/auth/session";
+import { can, hasPermissionAnywhere, hasTenantWide } from "@/server/authz/policy";
+import { accessibleUsersCondition, dbScopeResolver } from "@/server/authz/resolver";
+import * as s from "@/server/db/schema";
+import { withTenant, type Tx } from "@/server/db/tenant";
+import { badRequest, conflict, forbidden, notFound } from "@/server/http/errors";
+import type { VacationCancelInput, VacationDecisionInput, VacationRecordInput, VacationRequestInput, VacationSettingsInput } from "./schemas";
+
+/**
+ * Controle de férias (docs/vacations.md).
+ *  - VER as férias de alguém: a própria pessoa, ou vacation.read no escopo.
+ *  - PEDIR: só a própria pessoa, com 12 meses de casa e saldo (regras em src/lib/vacations.ts).
+ *  - APROVAR/RECUSAR: a gestão DIRETA atual (vacation.approve) ou o G&G/Administrador
+ *    (vacation.manage na empresa toda). Nunca as próprias férias.
+ *  - LANÇAR (histórico ou férias acertadas): vacation.manage na empresa toda, nunca para si.
+ *  - CANCELAR: a pessoa, enquanto o pedido está em análise; quem decide, antes do início;
+ *    o G&G a qualquer tempo (correção).
+ * Fora do escopo → 404 (não revela existência).
+ */
+
+type Meta = { ip: string | null; userAgent: string | null; requestId: string };
+const rows = <T>(r: unknown) => (r as { rows: T[] }).rows;
+
+/* ------------------------------------------------------------ autorização */
+
+async function canRead(tx: Tx, actor: AuthenticatedActor, userId: string) {
+  return userId === actor.userId || can(actor, "vacation.read", { kind: "user", userId }, dbScopeResolver(tx));
+}
+
+async function assertCanRead(tx: Tx, actor: AuthenticatedActor, userId: string) {
+  if (!(await canRead(tx, actor, userId))) throw notFound();
+}
+
+/** Ids de quem tem o ator como gestor(a) direto(a) hoje. */
+async function directReports(tx: Tx, actor: AuthenticatedActor): Promise<Set<string>> {
+  if (!hasPermissionAnywhere(actor, "vacation.approve")) return new Set();
+  const result = rows<{ id: string }>(await tx.execute(sql`select mr.user_id as id from manager_relationships mr where mr.manager_id = ${actor.userId} and mr.valid_to is null`));
+  return new Set(result.map((r) => r.id));
+}
+
+function decides(actor: AuthenticatedActor, userId: string, reports: Set<string>) {
+  if (userId === actor.userId) return false;
+  return reports.has(userId) || hasTenantWide(actor, "vacation.manage");
+}
+
+const canRecordFor = (actor: AuthenticatedActor, userId: string) => userId !== actor.userId && hasTenantWide(actor, "vacation.manage");
+
+/* ----------------------------------------------------------------- leitura */
+
+type PersonRow = {
+  id: string;
+  name: string;
+  image: string | null;
+  position: string | null;
+  orgUnit: string | null;
+  hireDate: string | null;
+  contractType: string | null;
+  managerId: string | null;
+  managerName: string | null;
+};
+
+function peopleSql(where: SQL): SQL {
+  return sql`
+    select u.id, u.name, u.image, p.name as position, ou.name as "orgUnit",
+           ep.hire_date::text as "hireDate", ep.contract_type as "contractType",
+           mr.manager_id as "managerId", m.name as "managerName"
+    from users u
+    left join employee_profiles ep on ep.user_id = u.id
+    left join employment_assignments ea on ea.user_id = u.id and ea.valid_to is null
+    left join positions p on p.id = ea.position_id
+    left join org_units ou on ou.id = ea.org_unit_id
+    left join manager_relationships mr on mr.user_id = u.id and mr.valid_to is null
+    left join users m on m.id = mr.manager_id
+    where ${where}
+    order by u.name`;
+}
+
+type EntryRow = VacationEntry & {
+  userId: string;
+  source: "request" | "record";
+  note: string | null;
+  decisionNote: string | null;
+  requestedByName: string | null;
+  decidedByName: string | null;
+  cancelledByName: string | null;
+  createdAt: Date;
+  decidedAt: Date | null;
+  cancelledAt: Date | null;
+};
+
+async function loadEntries(tx: Tx, userCondition: SQL): Promise<EntryRow[]> {
+  return rows<EntryRow>(
+    await tx.execute(sql`
+      select v.id, v.user_id as "userId", v.acquisition_start::text as "acquisitionStart", v.start_date::text as "startDate", v.end_date::text as "endDate",
+             v.days::int as days, v.abono_days::int as "abonoDays", v.status, v.source, v.note, v.decision_note as "decisionNote",
+             rb.name as "requestedByName", db.name as "decidedByName", cb.name as "cancelledByName",
+             v.created_at as "createdAt", v.decided_at as "decidedAt", v.cancelled_at as "cancelledAt"
+      from vacation_requests v
+      left join users rb on rb.id = v.requested_by
+      left join users db on db.id = v.decided_by
+      left join users cb on cb.id = v.cancelled_by
+      where ${userCondition}
+      order by v.start_date desc, v.created_at desc`),
+  ).map((r) => ({
+    ...r,
+    createdAt: new Date(r.createdAt),
+    decidedAt: r.decidedAt ? new Date(r.decidedAt) : null,
+    cancelledAt: r.cancelledAt ? new Date(r.cancelledAt) : null,
+  }));
+}
+
+/** Início do controle: configuração da empresa ou, sem ela, a data de criação da empresa. */
+async function trackingSince(tx: Tx, tenantId: string): Promise<string> {
+  const [row] = rows<{ since: string }>(
+    await tx.execute(sql`select coalesce(settings->>'vacationsTrackingSince', (created_at at time zone 'America/Sao_Paulo')::date::text) as since from organizations where id = ${tenantId}`),
+  );
+  return row?.since ?? todayInBrazil();
+}
+
+const isApplicable = (person: PersonRow) => Boolean(person.hireDate) && (VACATION_CONTRACTS as readonly string[]).includes(person.contractType ?? "clt");
+const activeEntries = (entries: EntryRow[]) => entries.filter((e) => e.status === "pending" || e.status === "approved");
+
+export type VacationRequestView = Omit<EntryRow, "userId"> & {
+  /** Termina depois do fim do período concessivo (pagamento em dobro). */
+  exceedsDeadline: boolean;
+  canDecide: boolean;
+  canCancel: boolean;
+};
+
+function toView(entry: EntryRow, periods: AcquisitionPeriod[], today: string, actor: AuthenticatedActor, reports: Set<string>): VacationRequestView {
+  const period = periods.find((p) => p.start === entry.acquisitionStart);
+  const decider = decides(actor, entry.userId, reports);
+  const isSelf = entry.userId === actor.userId;
+  const canCancel =
+    (entry.status === "pending" && (isSelf || decider)) ||
+    (entry.status === "approved" && ((decider && entry.startDate > today) || (entry.userId !== actor.userId && hasTenantWide(actor, "vacation.manage"))));
+  const rest: Omit<EntryRow, "userId"> & { userId?: string } = { ...entry };
+  delete rest.userId;
+  return {
+    ...rest,
+    exceedsDeadline: period ? exceedsDeadline(entry, period) : false,
+    canDecide: entry.status === "pending" && decider,
+    canCancel,
+  };
+}
+
+export type VacationOverview = Awaited<ReturnType<typeof getVacationOverview>>;
+
+/** Férias de uma pessoa (a própria, ou alguém no escopo de vacation.read). */
+export async function getVacationOverview(actor: AuthenticatedActor, userId: string = actor.userId) {
+  return withTenant(actor, async (tx) => {
+    await assertCanRead(tx, actor, userId);
+    const [person] = rows<PersonRow>(await tx.execute(peopleSql(sql`u.id = ${userId}`)));
+    if (!person) throw notFound();
+    const today = todayInBrazil();
+    const since = await trackingSince(tx, actor.tenantId);
+    const entries = await loadEntries(tx, sql`v.user_id = ${userId}`);
+    const applicable = isApplicable(person);
+    const periods = applicable ? acquisitionPeriods(person.hireDate!, today, entries, since) : [];
+    const reports = await directReports(tx, actor);
+    const isSelf = userId === actor.userId;
+    const debit = periodToDebit(periods);
+    const eligibleOn = person.hireDate ? eligibleFrom(person.hireDate) : null;
+    const approvedAhead = entries.filter((e) => e.status === "approved" && e.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate));
+    return {
+      person: { id: person.id, name: person.name, image: person.image, position: person.position, orgUnit: person.orgUnit, hireDate: person.hireDate, contractType: person.contractType },
+      manager: person.managerId ? { id: person.managerId, name: person.managerName } : null,
+      today,
+      trackingSince: since,
+      applicable,
+      eligibleFrom: eligibleOn,
+      /** 12 meses de casa completos. */
+      eligible: Boolean(eligibleOn && today >= eligibleOn),
+      periods,
+      status: overallStatus(periods),
+      /** Período que o próximo pedido debita (o mais antigo com saldo). */
+      debitPeriod: debit,
+      availableDays: periods.filter((p) => p.status !== "accruing").reduce((sum, p) => sum + p.availableDays, 0),
+      nextVacation: approvedAhead[0] ? { startDate: approvedAhead[0].startDate, endDate: approvedAhead[0].endDate, days: approvedAhead[0].days } : null,
+      onVacation: approvedAhead.some((e) => e.startDate <= today),
+      /** Partes pendentes e aprovadas: o formulário valida o pedido com as mesmas regras do servidor. */
+      entries: activeEntries(entries).map(({ id, acquisitionStart, startDate, endDate, days, abonoDays, status }) => ({ id, acquisitionStart, startDate, endDate, days, abonoDays, status })),
+      requests: entries.map((e) => toView(e, periods, today, actor, reports)),
+      isSelf,
+      canRequest: isSelf && applicable && debit !== null,
+      canRecord: applicable && canRecordFor(actor, userId),
+    };
+  });
+}
+
+export type TeamVacationMember = {
+  id: string;
+  name: string;
+  image: string | null;
+  position: string | null;
+  orgUnit: string | null;
+  managerName: string | null;
+  hireDate: string | null;
+  applicable: boolean;
+  eligibleFrom: string | null;
+  status: PeriodStatus | null;
+  /** Dias que ainda dá para pedir (períodos adquiridos). */
+  availableDays: number;
+  /** Saldo do período mais urgente e o prazo dele. */
+  urgentPeriod: Pick<AcquisitionPeriod, "start" | "end" | "concessionEnd" | "latestStart" | "remainingDays" | "daysToDeadline" | "status"> | null;
+  /** Período em aquisição (o próximo a vencer de direito). */
+  currentPeriod: Pick<AcquisitionPeriod, "start" | "end" | "acquiredOn"> | null;
+  pendingRequests: number;
+  onVacation: boolean;
+  nextVacation: { startDate: string; endDate: string; days: number } | null;
+};
+
+export type TeamVacationEntry = Pick<EntryRow, "id" | "userId" | "startDate" | "endDate" | "days" | "abonoDays" | "status" | "note" | "createdAt"> & {
+  name: string;
+  canDecide: boolean;
+  canCancel: boolean;
+  exceedsDeadline: boolean;
+};
+
+/** Pessoas no escopo de vacation.read com a situação das férias, pedidos em análise e o mapa. */
+export async function listTeamVacations(actor: AuthenticatedActor) {
+  return withTenant(actor, async (tx) => {
+    const scope = accessibleUsersCondition(actor, "vacation.read", sql`u.id`);
+    const people = rows<PersonRow>(await tx.execute(peopleSql(sql`u.status = 'active' and u.id <> ${actor.userId} and ${scope}`)));
+    const today = todayInBrazil();
+    const since = await trackingSince(tx, actor.tenantId);
+    const entryScope = accessibleUsersCondition(actor, "vacation.read", sql`v.user_id`);
+    const entries = await loadEntries(tx, sql`v.user_id <> ${actor.userId} and ${entryScope}`);
+    const reports = await directReports(tx, actor);
+    const byUser = new Map<string, EntryRow[]>();
+    for (const e of entries) byUser.set(e.userId, [...(byUser.get(e.userId) ?? []), e]);
+
+    const names = new Map(people.map((p) => [p.id, p.name]));
+    const periodsOf = new Map<string, AcquisitionPeriod[]>();
+    const members: TeamVacationMember[] = people.map((person) => {
+      const mine = byUser.get(person.id) ?? [];
+      const applicable = isApplicable(person);
+      const periods = applicable ? acquisitionPeriods(person.hireDate!, today, mine, since) : [];
+      periodsOf.set(person.id, periods);
+      const status = overallStatus(periods);
+      const urgent = periods.find((p) => p.status === status && p.status !== "accruing" && p.remainingDays > 0) ?? periods.find((p) => p.status !== "accruing" && p.remainingDays > 0) ?? null;
+      const current = periods.find((p) => p.status === "accruing") ?? null;
+      const ahead = mine.filter((e) => e.status === "approved" && e.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate));
+      return {
+        id: person.id,
+        name: person.name,
+        image: person.image,
+        position: person.position,
+        orgUnit: person.orgUnit,
+        managerName: person.managerName,
+        hireDate: person.hireDate,
+        applicable,
+        eligibleFrom: person.hireDate ? eligibleFrom(person.hireDate) : null,
+        status,
+        availableDays: periods.filter((p) => p.status !== "accruing").reduce((sum, p) => sum + p.availableDays, 0),
+        urgentPeriod: urgent
+          ? { start: urgent.start, end: urgent.end, concessionEnd: urgent.concessionEnd, latestStart: urgent.latestStart, remainingDays: urgent.remainingDays, daysToDeadline: urgent.daysToDeadline, status: urgent.status }
+          : null,
+        currentPeriod: current ? { start: current.start, end: current.end, acquiredOn: current.acquiredOn } : null,
+        pendingRequests: mine.filter((e) => e.status === "pending").length,
+        onVacation: ahead.some((e) => e.startDate <= today),
+        nextVacation: ahead[0] ? { startDate: ahead[0].startDate, endDate: ahead[0].endDate, days: ahead[0].days } : null,
+      };
+    });
+
+    const visible = entries.filter((e) => names.has(e.userId));
+    const toTeamEntry = (e: EntryRow): TeamVacationEntry => {
+      const view = toView(e, periodsOf.get(e.userId) ?? [], today, actor, reports);
+      return {
+        id: e.id,
+        userId: e.userId,
+        name: names.get(e.userId)!,
+        startDate: e.startDate,
+        endDate: e.endDate,
+        days: e.days,
+        abonoDays: e.abonoDays,
+        status: e.status,
+        note: e.note,
+        createdAt: e.createdAt,
+        canDecide: view.canDecide,
+        canCancel: view.canCancel,
+        exceedsDeadline: view.exceedsDeadline,
+      };
+    };
+    const pending = visible.filter((e) => e.status === "pending").sort((a, b) => a.startDate.localeCompare(b.startDate)).map(toTeamEntry);
+    // Mapa: partes aprovadas e em análise do ano passado em diante.
+    const mapFrom = `${Number(today.slice(0, 4)) - 1}-01-01`;
+    const calendar = visible.filter((e) => (e.status === "approved" || e.status === "pending") && e.endDate >= mapFrom).map(toTeamEntry);
+    const in30 = addDays(today, 30);
+
+    return {
+      today,
+      trackingSince: since,
+      members,
+      pending,
+      calendar,
+      kpis: {
+        people: members.filter((m) => m.applicable).length,
+        expired: members.filter((m) => m.status === "expired").length,
+        expiring: members.filter((m) => m.status === "expiring").length,
+        pending: pending.length,
+        onVacation: members.filter((m) => m.onVacation).length,
+        upcoming: members.filter((m) => !m.onVacation && m.nextVacation && m.nextVacation.startDate <= in30).length,
+      },
+      tenantWide: hasTenantWide(actor, "vacation.read"),
+      canManage: hasTenantWide(actor, "vacation.manage"),
+    };
+  });
+}
+
+/* -------------------------------------------------------------- alterações */
+
+async function audit(tx: Tx, actor: AuthenticatedActor, action: AuditAction, requestId: string, userId: string, meta: Meta, extra: Record<string, unknown> = {}) {
+  await recordAudit(tx, {
+    tenantId: actor.tenantId,
+    actorUserId: actor.userId,
+    action,
+    resourceType: "vacation_request",
+    resourceId: requestId,
+    metadata: { userId, ...extra },
+    ipAddress: meta.ip,
+    userAgent: meta.userAgent,
+    requestId: meta.requestId,
+  });
+}
+
+/** Sobreposição detectada pelo trigger do banco (corrida entre duas gravações). */
+function isOverlapError(error: unknown) {
+  for (let e: unknown = error; e && typeof e === "object"; e = (e as { cause?: unknown }).cause) {
+    if ((e as { code?: unknown }).code === "23P01") return true;
+  }
+  return false;
+}
+
+async function insertEntry(tx: Tx, values: typeof s.vacationRequests.$inferInsert) {
+  try {
+    const [row] = await tx.insert(s.vacationRequests).values(values).returning({ id: s.vacationRequests.id });
+    return row!;
+  } catch (error) {
+    if (isOverlapError(error)) throw conflict("Estas datas se sobrepõem a outras férias da pessoa.");
+    throw error;
+  }
+}
+
+async function loadPerson(tx: Tx, userId: string) {
+  const [person] = rows<PersonRow>(await tx.execute(peopleSql(sql`u.id = ${userId}`)));
+  if (!person) throw notFound();
+  return person;
+}
+
+/** Pedido da própria pessoa: nasce em análise para a gestão direta. */
+export async function requestVacation(actor: AuthenticatedActor, input: VacationRequestInput, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    const person = await loadPerson(tx, actor.userId);
+    if (!isApplicable(person)) throw forbidden("O seu tipo de contrato não tem férias controladas na plataforma. Fale com o time de Gente & Gestão.");
+    const today = todayInBrazil();
+    const entries = await loadEntries(tx, sql`v.user_id = ${actor.userId}`);
+    const periods = acquisitionPeriods(person.hireDate!, today, entries, await trackingSince(tx, actor.tenantId));
+    const period = periodToDebit(periods);
+    if (!period) {
+      const from = eligibleFrom(person.hireDate!);
+      throw badRequest(today < from ? `Você poderá pedir férias a partir de ${from.split("-").reverse().join("/")}, quando completar 12 meses de empresa.` : "Você não tem saldo de férias disponível.");
+    }
+    const active = activeEntries(entries);
+    const problem = validateVacation(input, { period, periodEntries: active.filter((e) => e.acquisitionStart === period.start), personEntries: active, today, mode: "request" });
+    if (problem) throw badRequest(problem);
+    if (!person.managerId) throw badRequest("Você ainda não tem gestor(a) cadastrado(a) para aprovar o pedido. Fale com o time de Gente & Gestão.");
+    const row = await insertEntry(tx, {
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      acquisitionStart: period.start,
+      startDate: input.startDate,
+      endDate: endDateOf(input.startDate, input.days),
+      days: input.days,
+      abonoDays: input.abonoDays,
+      status: "pending",
+      source: "request",
+      note: input.note || null,
+      requestedBy: actor.userId,
+    });
+    await audit(tx, actor, "vacation.requested", row.id, actor.userId, meta, { days: input.days, abonoDays: input.abonoDays });
+    return row;
+  });
+}
+
+/** Lançamento do G&G para outra pessoa (histórico ou férias acertadas): nasce aprovado. */
+export async function recordVacation(actor: AuthenticatedActor, input: VacationRecordInput, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    if (input.userId === actor.userId) {
+      await loadPerson(tx, actor.userId);
+      throw forbidden("Suas férias são lançadas por outra pessoa do time de Gente & Gestão.");
+    }
+    if (!hasTenantWide(actor, "vacation.manage")) {
+      await assertCanRead(tx, actor, input.userId);
+      throw forbidden("Só o time de Gente & Gestão lança férias.");
+    }
+    const person = await loadPerson(tx, input.userId);
+    if (!isApplicable(person)) throw badRequest("O contrato desta pessoa não tem férias controladas na plataforma.");
+    const today = todayInBrazil();
+    const entries = await loadEntries(tx, sql`v.user_id = ${input.userId}`);
+    // Todos os períodos desde a admissão: o histórico pode ser anterior ao início do controle.
+    const periods = acquisitionPeriods(person.hireDate!, today, entries, "0000-01-01");
+    const period = input.acquisitionStart ? periods.find((p) => p.start === input.acquisitionStart) : periodToDebit(periods);
+    if (!period) throw badRequest(input.acquisitionStart ? "Período aquisitivo não encontrado para esta pessoa." : "Esta pessoa não tem saldo de férias disponível.");
+    const active = activeEntries(entries);
+    const problem = validateVacation(input, { period, periodEntries: active.filter((e) => e.acquisitionStart === period.start), personEntries: active, today, mode: "record" });
+    if (problem) throw badRequest(problem);
+    const row = await insertEntry(tx, {
+      tenantId: actor.tenantId,
+      userId: input.userId,
+      acquisitionStart: period.start,
+      startDate: input.startDate,
+      endDate: endDateOf(input.startDate, input.days),
+      days: input.days,
+      abonoDays: input.abonoDays,
+      status: "approved",
+      source: "record",
+      note: input.note || null,
+      requestedBy: actor.userId,
+      decidedBy: actor.userId,
+      decidedAt: new Date(),
+    });
+    await audit(tx, actor, "vacation.recorded", row.id, input.userId, meta, { days: input.days, abonoDays: input.abonoDays });
+    return row;
+  });
+}
+
+async function loadRequest(tx: Tx, actor: AuthenticatedActor, requestId: string) {
+  const [entry] = await tx
+    .select({ id: s.vacationRequests.id, userId: s.vacationRequests.userId, status: s.vacationRequests.status, startDate: s.vacationRequests.startDate })
+    .from(s.vacationRequests)
+    .where(eq(s.vacationRequests.id, requestId));
+  if (!entry) throw notFound();
+  await assertCanRead(tx, actor, entry.userId);
+  return entry as { id: string; userId: string; status: VacationEntryStatus; startDate: string };
+}
+
+/** Aprovar ou recusar um pedido em análise: gestão direta ou G&G, nunca as próprias férias. */
+export async function decideVacation(actor: AuthenticatedActor, requestId: string, input: VacationDecisionInput, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    const entry = await loadRequest(tx, actor, requestId);
+    if (entry.userId === actor.userId) throw forbidden("Suas férias são aprovadas pela sua gestão direta.");
+    if (!decides(actor, entry.userId, await directReports(tx, actor))) throw forbidden("Quem aprova as férias é a gestão direta da pessoa.");
+    if (entry.status !== "pending") throw conflict("Este pedido já foi decidido.");
+    const status = input.decision === "approve" ? "approved" : "rejected";
+    await tx
+      .update(s.vacationRequests)
+      .set({ status, decisionNote: input.note || null, decidedBy: actor.userId, decidedAt: new Date() })
+      .where(and(eq(s.vacationRequests.id, requestId), eq(s.vacationRequests.status, "pending")));
+    await audit(tx, actor, status === "approved" ? "vacation.approved" : "vacation.rejected", requestId, entry.userId, meta);
+    return { id: requestId, status };
+  });
+}
+
+/** Cancelar: a pessoa (em análise), quem decide (antes do início) ou o G&G (correção). */
+export async function cancelVacation(actor: AuthenticatedActor, requestId: string, input: VacationCancelInput, meta: Meta) {
+  return withTenant(actor, async (tx) => {
+    const entry = await loadRequest(tx, actor, requestId);
+    const today = todayInBrazil();
+    const isSelf = entry.userId === actor.userId;
+    const decider = decides(actor, entry.userId, await directReports(tx, actor));
+    const allowed =
+      (entry.status === "pending" && (isSelf || decider)) ||
+      (entry.status === "approved" && ((decider && entry.startDate > today) || (!isSelf && hasTenantWide(actor, "vacation.manage"))));
+    if (!allowed) {
+      if (entry.status === "rejected" || entry.status === "cancelled") throw conflict("Este pedido já foi encerrado.");
+      throw forbidden(isSelf ? "Férias aprovadas só podem ser canceladas pela sua gestão ou pelo time de Gente & Gestão." : "Você não pode cancelar estas férias.");
+    }
+    await tx
+      .update(s.vacationRequests)
+      .set({ status: "cancelled", cancelledBy: actor.userId, cancelledAt: new Date(), ...(input.note ? { decisionNote: input.note } : {}) })
+      .where(eq(s.vacationRequests.id, requestId));
+    await audit(tx, actor, "vacation.cancelled", requestId, entry.userId, meta, { from: entry.status });
+    return { id: requestId, status: "cancelled" as const };
+  });
+}
+
+/** Início do controle de férias na plataforma (G&G/Administrador, empresa toda). */
+export async function updateVacationSettings(actor: AuthenticatedActor, input: VacationSettingsInput, meta: Meta) {
+  if (!hasTenantWide(actor, "vacation.manage")) throw forbidden();
+  if (input.trackingSince > todayInBrazil()) throw badRequest("O início do controle não pode ser uma data futura.");
+  return withTenant(actor, async (tx) => {
+    await tx
+      .update(s.organizations)
+      .set({ settings: sql`${s.organizations.settings} || jsonb_build_object('vacationsTrackingSince', ${input.trackingSince}::text)`, updatedAt: new Date() })
+      .where(eq(s.organizations.id, actor.tenantId));
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "tenant.settings_changed",
+      resourceType: "organization",
+      resourceId: actor.tenantId,
+      metadata: { setting: "vacationsTrackingSince", value: input.trackingSince },
+      ipAddress: meta.ip,
+      userAgent: meta.userAgent,
+      requestId: meta.requestId,
+    });
+    return { trackingSince: input.trackingSince };
+  });
+}

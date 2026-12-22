@@ -108,6 +108,9 @@ describe("colaboradores: diretório, cadastro e convite", () => {
     expect(created).toMatchObject({ status: "invited", managerName: "Carla Mendes", orgUnitId: unit, position: "Analista", level: "Júnior" });
     // Fora da lista fixa de cargos/níveis → 400.
     expect((await call(peopleRoute.POST, { path: "/api/v1/people", method: "POST", cookie: session.cookie, body: { ...body, email: "x@aurora.example", position: "Diretor" } })).status).toBe(400);
+    // Cargos de produto: só Júnior, Pleno e Sênior.
+    const wrongLevel = await call(peopleRoute.POST, { path: "/api/v1/people", method: "POST", cookie: session.cookie, body: { ...body, email: "po@aurora.example", position: "Product Owner", jobLevel: "Gerente" } });
+    expect(wrongLevel.status).toBe(400);
     const roles = (await db.execute(sql`select r.key from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${id}`)) as unknown as { rows: { key: string }[] };
     expect(roles.rows.map((r) => r.key)).toEqual(["employee"]);
 

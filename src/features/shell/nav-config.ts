@@ -23,7 +23,8 @@ export type NavIcon =
   | "reports"
   | "settings"
   | "audit"
-  | "customization";
+  | "customization"
+  | "vacation";
 
 export type NavItem = {
   href: string;
@@ -45,6 +46,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { href: "/meus-cursos", label: "Meus cursos", icon: "courses", module: "learning" },
   { href: "/trilhas", label: "Trilhas", icon: "paths", module: "learning" },
   { href: "/desenvolvimento", label: "Desenvolvimento", icon: "development" },
+  { href: "/ferias", label: "Férias", icon: "vacation" },
   { href: "/pesquisas", label: "Pesquisas", icon: "surveys" },
   { href: "/comunicados", label: "Comunicados", icon: "announcements" },
   { href: "/amigos", label: "Amigos", icon: "friends" },
@@ -97,6 +99,7 @@ export const MANAGEMENT_NAV: ManagementNavItem[] = [
   { href: "/gestao/engajamento", label: "Engajamento", icon: "engagement", anyOf: ["learning.progress.read", "content.analytics.read"], module: "learning" },
   { href: "/gestao/pesquisas", label: "Pesquisas", icon: "surveys", anyOf: ["survey.design", "survey.launch", "survey.results.read_aggregate"] },
   { href: "/gestao/desenvolvimento", label: "Desenvolvimento", icon: "development", anyOf: ["development.read"] },
+  { href: "/gestao/ferias", label: "Férias", icon: "vacation", anyOf: ["vacation.read"] },
   { href: "/gestao/relatorios", label: "Relatórios", icon: "reports", anyOf: ["reports.read"] },
   { href: "/gestao/comunicacao", label: "Comunicação", icon: "announcements", anyOf: ["comms.announcement.create"] },
   { href: "/gestao/personalizacao", label: "Personalização", icon: "customization", anyOf: ["tenant.settings.manage"] },

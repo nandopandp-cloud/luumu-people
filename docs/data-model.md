@@ -27,6 +27,7 @@ flowchart LR
     D["Desenvolvimento<br/>competencies, pdis"]
     S["Social<br/>friendships, conversations"]
     W["Bem-estar<br/>mood_checkins"]
+    F["Férias<br/>vacation_requests"]
     N["Notificações<br/>notifications, reads"]
     SV["Pesquisas core<br/>surveys, questions, invitations"]
   end
@@ -51,6 +52,7 @@ flowchart LR
   L -.->|sugestões| D
   I --> S
   I --> W
+  C --> F
   COM --> N
   S -.->|calculadas| N
   SV -.->|calculadas| N
@@ -588,6 +590,35 @@ erDiagram
 - No máximo **um PDI ativo** por pessoa (índice único parcial). A mentoria nunca é a própria pessoa (CHECK). `period_end >= period_start`.
 - Ação concluída ⇔ `completed_at` preenchido (CHECK); evidência só por link `https://`.
 
+## Férias
+
+```mermaid
+erDiagram
+  users ||--o{ vacation_requests : "tira férias"
+  users ||--o{ vacation_requests : "pede, decide ou cancela"
+  employee_profiles ||--|| users : "hire_date define os períodos"
+
+  vacation_requests {
+    uuid id PK
+    uuid user_id FK
+    date acquisition_start "período aquisitivo debitado"
+    date start_date
+    date end_date "start_date + days - 1"
+    smallint days "1 a 30"
+    smallint abono_days "0 a 10 (dias vendidos)"
+    text status "pending | approved | rejected | cancelled"
+    text source "request | record"
+    uuid requested_by FK
+    uuid decided_by FK "nunca a própria pessoa"
+    uuid cancelled_by FK
+  }
+```
+
+- Os **períodos aquisitivo e concessivo** não são tabela: saem de `employee_profiles.hire_date` (aniversários de admissão). Cada parte de férias aponta o período que debita.
+- Pedido (`request`) nasce `pending` e só a gestão direta atual ou o G&G decide; lançamento do G&G (`record`) nasce `approved`.
+- Ciclo fechado no banco: recusado e cancelado são finais, aprovado só vira cancelado, e nenhuma parte ativa se sobrepõe a outra da mesma pessoa.
+- `organizations.settings.vacationsTrackingSince` marca o início do controle: períodos encerrados antes dele, sem lançamentos, não aparecem como vencidos.
+
 ## Social: amigos e conversas
 
 ```mermaid
@@ -824,6 +855,7 @@ erDiagram
 | Sugestões de conteúdo no desenvolvimento | cursos e trilhas publicados cuja categoria ou título cita uma competência ainda abaixo do esperado, excluindo o que a pessoa já concluiu |
 | Progresso da matrícula | calculado de `lesson_progress` a cada aula concluída e materializado em `enrollments.progress_pct`/`status`; ao chegar a 100% é emitido o certificado |
 | Notificações de comunicado, pesquisa, lembrete e amizade | calculadas na leitura a partir das tabelas de origem; só a leitura é gravada |
+| Períodos de férias, saldo, prazo, "a vencer" e "vencidas" | da data de admissão e das partes pendentes/aprovadas em `vacation_requests` (`src/lib/vacations.ts`) |
 | Lotação e gestor "atuais" | o registro com `valid_to` nulo |
 | Público de comunicado e pesquisa | lotação atual na área ou em subárea dela |
 | "Online agora" | `user_presence.last_seen_at` recente |

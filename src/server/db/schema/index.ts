@@ -11,3 +11,4 @@ export * from "./development";
 export * from "./communication";
 export * from "./notifications";
 export * from "./social";
+export * from "./vacations";

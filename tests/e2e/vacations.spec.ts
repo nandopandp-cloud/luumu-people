@@ -1,0 +1,92 @@
+import { expect, test, type Page } from "@playwright/test";
+import { expectAccessible, gotoHydrated, signIn } from "./helpers";
+
+const todayBR = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const monday = (iso: string) => addDays(iso, (8 - new Date(`${iso}T00:00:00Z`).getUTCDay()) % 7);
+const br = (iso: string) => iso.split("-").reverse().join("/");
+
+/** Abre o seletor, avança os meses até o alvo e escolhe o dia. */
+async function pickDate(page: Page, label: string, iso: string) {
+  const dialog = page.getByRole("dialog", { name: "Solicitar férias" });
+  await dialog.getByLabel(label, { exact: true }).click();
+  const today = todayBR();
+  const months = (Number(iso.slice(0, 4)) - Number(today.slice(0, 4))) * 12 + Number(iso.slice(5, 7)) - Number(today.slice(5, 7));
+  for (let i = 0; i < months; i++) await page.getByRole("button", { name: "Próximo mês" }).click();
+  await page.locator(`[data-date="${iso}"]`).click();
+}
+
+test.describe("Férias", () => {
+  test("colaborador acompanha o saldo e pede férias; a gestão direta aprova", async ({ page }) => {
+    test.setTimeout(180_000);
+    const start = monday(addDays(todayBR(), 45));
+
+    await signIn(page, "fernando.santos@aurora.example");
+    await gotoHydrated(page, "/ferias");
+    await expect(page.getByRole("heading", { level: 1, name: "Minhas férias" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Períodos aquisitivos" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Histórico de férias" })).toBeVisible();
+    await expect(page.getByText("Carla Mendes, sua gestão direta.")).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole("button", { name: "Solicitar férias" }).click();
+    const dialog = page.getByRole("dialog", { name: "Solicitar férias" });
+    await pickDate(page, "Primeiro dia", start);
+    // 15 dias a partir de uma segunda terminam numa segunda: o retorno é na terça.
+    await expect(dialog.getByText(/Retorno na terça-feira/)).toBeVisible();
+    // Regra da CLT ao vivo: mais dias que o saldo bloqueia o envio.
+    await dialog.getByLabel("Dias de descanso", { exact: true }).fill("25");
+    await expect(dialog.getByText(/saldo disponível é de 15 dias/)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Enviar pedido" })).toBeDisabled();
+    await dialog.getByLabel("Dias de descanso", { exact: true }).fill("15");
+    await dialog.getByLabel("Mensagem para a gestão (opcional)", { exact: true }).fill("Viagem com a família.");
+    await expect(dialog.getByRole("button", { name: "Enviar pedido" })).toBeEnabled();
+    await page.waitForTimeout(400); // fim da transição de cor do botão (o axe mede o contraste)
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Enviar pedido" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Pedido enviado para aprovação!").first()).toBeVisible();
+    const row = page.getByRole("row").filter({ hasText: br(start) });
+    await expect(row.getByText("Em análise")).toBeVisible();
+    await expect(row.getByText("Aguardando a gestão")).toBeVisible();
+
+    await page.context().clearCookies();
+    await signIn(page, "carla.mendes@aurora.example");
+    await gotoHydrated(page, "/gestao/ferias");
+    await expect(page.getByRole("heading", { level: 1, name: "Férias" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Indicadores de férias" })).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: "Helena Duarte" }).getByText("Vencidas")).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole("link", { name: /Pedidos em análise/ }).click();
+    await expect(page.getByRole("heading", { name: "Pedidos em análise" })).toBeVisible();
+    await expectAccessible(page);
+    await page.getByRole("button", { name: new RegExp(`Aprovar férias Fernando Santos: ${br(start)}`) }).click();
+    const approve = page.getByRole("dialog", { name: "Aprovar férias" });
+    await approve.getByLabel("Mensagem (opcional)", { exact: true }).fill("Boas férias!");
+    await approve.getByRole("button", { name: "Aprovar" }).click();
+    await expect(approve).toBeHidden();
+    await expect(page.getByText("Férias aprovadas!").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`Aprovar férias Fernando Santos: ${br(start)}`) })).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Mapa de férias" }).click();
+    await expect(page.getByRole("heading", { name: /^Mapa de férias de \d{4}$/ })).toBeVisible();
+    await expectAccessible(page);
+
+    await gotoHydrated(page, "/gestao/ferias");
+    await page.getByRole("link", { name: "Ver férias de Helena Duarte" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Helena Duarte" })).toBeVisible();
+    await expect(page.getByText(/de férias vencidos/)).toBeVisible();
+    // A gestão acompanha, mas só o G&G lança histórico.
+    await expect(page.getByRole("button", { name: "Lançar férias" })).toHaveCount(0);
+    await expectAccessible(page);
+  });
+
+  test("colaborador sem papel de gestão não acessa o controle da equipe", async ({ page }) => {
+    // Tatiane não tem papel extra (o Gabriel vira Editor em outro spec — e o Editor acompanha férias).
+    await signIn(page, "tatiane.rocha@aurora.example");
+    await gotoHydrated(page, "/gestao/ferias");
+    await expect(page.getByText("Esta área não está disponível para você")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Férias", level: 1 })).toHaveCount(0);
+  });
+});

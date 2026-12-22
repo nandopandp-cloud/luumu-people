@@ -1,0 +1,209 @@
+import { sql } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import * as cancelRoute from "@/app/api/v1/vacations/[requestId]/cancel/route";
+import * as decisionRoute from "@/app/api/v1/vacations/[requestId]/decision/route";
+import * as personRoute from "@/app/api/v1/vacations/people/[userId]/route";
+import * as recordsRoute from "@/app/api/v1/vacations/records/route";
+import * as vacationsRoute from "@/app/api/v1/vacations/route";
+import * as settingsRoute from "@/app/api/v1/vacations/settings/route";
+import * as teamRoute from "@/app/api/v1/vacations/team/route";
+import { addDays, todayInBrazil, weekday } from "@/lib/vacations";
+import { resolveActor } from "@/server/auth/session";
+import { getVacationOverview, listTeamVacations } from "@/server/modules/vacations/service";
+import { headersWith, signIn } from "../support/auth";
+import { expectDbError, testDatabase, userOf } from "../support/db";
+import { call } from "../support/http";
+
+const cookies = new Map<string, string>();
+async function cookie(key: string, slug = "aurora") {
+  if (!cookies.has(key)) cookies.set(key, (await signIn(slug, key)).cookie);
+  return cookies.get(key)!;
+}
+async function actorOf(key: string, slug = "aurora") {
+  return (await resolveActor(headersWith(await cookie(key, slug))))!;
+}
+const idOf = async (key: string) => (await userOf("aurora", key)).id;
+
+/** Segunda-feira na data ou depois dela. */
+const monday = (iso: string) => addDays(iso, (8 - weekday(iso)) % 7);
+
+describe("controle de férias", () => {
+  const today = todayInBrazil();
+  let fernandoRequest: string;
+
+  beforeAll(async () => {
+    await testDatabase();
+  });
+
+  it("colaborador vê os próprios períodos, saldo, prazos e histórico", async () => {
+    const overview = await getVacationOverview(await actorOf("fernando"));
+    expect(overview).toMatchObject({ isSelf: true, applicable: true, eligible: true, canRequest: true, canRecord: false });
+    expect(overview.manager?.name).toBe("Carla Mendes");
+    expect(overview.periods.at(-1)!.status).toBe("accruing");
+    // Período atual: metade aprovada pela gestão; a outra metade livre para pedir.
+    expect(overview.debitPeriod).toMatchObject({ remainingDays: 15, availableDays: 15 });
+    expect(overview.availableDays).toBe(15);
+    expect(overview.requests.some((r) => r.status === "approved" && r.source === "request" && r.decidedByName === "Carla Mendes")).toBe(true);
+  });
+
+  it("pedido segue as regras da CLT e nasce em análise para a gestão direta, com auditoria", async () => {
+    const start = monday(addDays(today, 90));
+    const friday = addDays(start, 4);
+    const bad = await call(vacationsRoute.POST, { path: "/api/v1/vacations", method: "POST", cookie: await cookie("fernando"), body: { startDate: friday, days: 15 } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.detail).toMatch(/sexta-feira/);
+    const tooMany = await call(vacationsRoute.POST, { path: "/api/v1/vacations", method: "POST", cookie: await cookie("fernando"), body: { startDate: start, days: 20 } });
+    expect(tooMany.json.detail).toMatch(/saldo disponível é de 15 dias/);
+    // O cliente não escolhe quem decide nem a situação.
+    const sneaky = await call(vacationsRoute.POST, { path: "/api/v1/vacations", method: "POST", cookie: await cookie("fernando"), body: { startDate: start, days: 15, status: "approved" } });
+    expect(sneaky.status).toBe(400);
+
+    const ok = await call(vacationsRoute.POST, { path: "/api/v1/vacations", method: "POST", cookie: await cookie("fernando"), body: { startDate: start, days: 15, note: "Viagem" } });
+    expect(ok.status).toBe(201);
+    fernandoRequest = ok.json.id;
+    const overview = await getVacationOverview(await actorOf("fernando"));
+    expect(overview.requests.find((r) => r.id === fernandoRequest)).toMatchObject({ status: "pending", canCancel: true, canDecide: false });
+    expect(overview.canRequest).toBe(false); // saldo todo comprometido
+
+    const { db } = await testDatabase();
+    const audit = await db.execute(sql`select action from audit_logs where resource_id = ${fernandoRequest}`);
+    expect((audit as unknown as { rows: { action: string }[] }).rows.map((r) => r.action)).toEqual(["vacation.requested"]);
+  });
+
+  it("só a gestão direta (ou o G&G) aprova; a gestão indireta acompanha sem decidir", async () => {
+    const carla = await listTeamVacations(await actorOf("carla"));
+    expect(carla.pending.find((p) => p.id === fernandoRequest)).toMatchObject({ canDecide: true, name: "Fernando Santos" });
+    expect(carla.tenantWide).toBe(false);
+    expect(carla.members.map((m) => m.name)).not.toContain("Renata Gomes");
+
+    const ricardo = await listTeamVacations(await actorOf("ricardo"));
+    expect(ricardo.pending.find((p) => p.id === fernandoRequest)).toMatchObject({ canDecide: false });
+    const denied = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("ricardo"), params: { requestId: fernandoRequest }, body: { decision: "approve" } });
+    expect(denied.status).toBe(403);
+
+    // Colaborador sem papel de gestão nem chega à rota.
+    const self = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("fernando"), params: { requestId: fernandoRequest }, body: { decision: "approve" } });
+    expect(self.status).toBe(403);
+
+    const approved = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("carla"), params: { requestId: fernandoRequest }, body: { decision: "approve", note: "Boas férias!" } });
+    expect(approved.status).toBe(200);
+    expect(approved.json.status).toBe("approved");
+    const again = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("carla"), params: { requestId: fernandoRequest }, body: { decision: "reject" } });
+    expect(again.status).toBe(409);
+
+    const overview = await getVacationOverview(await actorOf("fernando"));
+    expect(overview.requests.find((r) => r.id === fernandoRequest)).toMatchObject({ status: "approved", decisionNote: "Boas férias!", decidedByName: "Carla Mendes", canCancel: false });
+  });
+
+  it("recusa, cancelamento pela pessoa e pedidos encerrados não mudam mais", async () => {
+    const team = await listTeamVacations(await actorOf("carla"));
+    const camila = team.pending.find((p) => p.name === "Camila Oliveira")!;
+    const gabriel = team.pending.find((p) => p.name === "Gabriel Rocha")!;
+    const rejected = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("carla"), params: { requestId: camila.id }, body: { decision: "reject", note: "Período de lançamento." } });
+    expect(rejected.json.status).toBe("rejected");
+
+    const cancelOther = await call(cancelRoute.POST, { path: "/x", method: "POST", cookie: await cookie("camila"), params: { requestId: gabriel.id }, body: {} });
+    expect(cancelOther.status).toBe(404);
+    const cancelled = await call(cancelRoute.POST, { path: "/x", method: "POST", cookie: await cookie("gabriel"), params: { requestId: gabriel.id }, body: {} });
+    expect(cancelled.json.status).toBe("cancelled");
+    const twice = await call(cancelRoute.POST, { path: "/x", method: "POST", cookie: await cookie("gabriel"), params: { requestId: gabriel.id }, body: {} });
+    expect(twice.status).toBe(409);
+  });
+
+  it("visão da gestão: vencidas, a vencer, KPIs e fora do escopo responde 404", async () => {
+    const carla = await listTeamVacations(await actorOf("carla"));
+    const helena = carla.members.find((m) => m.name === "Helena Duarte")!;
+    expect(helena).toMatchObject({ status: "expired", position: "Product Owner" });
+    expect(helena.urgentPeriod!.daysToDeadline).toBeLessThan(0);
+    expect(carla.kpis.expired).toBeGreaterThanOrEqual(1);
+    // Seed: o Lucas está em férias agora.
+    expect(carla.members.find((m) => m.name === "Lucas Ferreira")).toMatchObject({ onVacation: true });
+    expect(carla.kpis.onVacation).toBeGreaterThanOrEqual(1);
+
+    const outside = await call(personRoute.GET, { path: "/x", cookie: await cookie("carla"), params: { userId: await idOf("renata") } });
+    expect(outside.status).toBe(404);
+    const inside = await call(personRoute.GET, { path: "/x", cookie: await cookie("carla"), params: { userId: await idOf("helena") } });
+    expect(inside.status).toBe(200);
+    expect(inside.json.canRecord).toBe(false);
+  });
+
+  it("papéis: colaborador não vê a equipe; Editor acompanha a empresa toda sem decidir nem lançar", async () => {
+    expect((await call(teamRoute.GET, { path: "/x", cookie: await cookie("gabriel") })).status).toBe(403);
+    const editor = await call(teamRoute.GET, { path: "/x", cookie: await cookie("rafael") });
+    expect(editor.status).toBe(200);
+    expect(editor.json.tenantWide).toBe(true);
+    expect(editor.json.canManage).toBe(false);
+    expect(editor.json.pending.every((p: { canDecide: boolean }) => !p.canDecide)).toBe(true);
+    const record = await call(recordsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("rafael"), body: { userId: await idOf("helena"), startDate: "2025-01-06", days: 10 } });
+    expect(record.status).toBe(403);
+  });
+
+  it("G&G lança histórico (nasce aprovado), mas nunca as próprias férias", async () => {
+    const overview = await getVacationOverview(await actorOf("juliana"), await idOf("helena"));
+    expect(overview.canRecord).toBe(true);
+    const expired = overview.periods.find((p) => p.status === "expired")!;
+    const record = await call(recordsRoute.POST, {
+      path: "/x",
+      method: "POST",
+      cookie: await cookie("juliana"),
+      body: { userId: await idOf("helena"), acquisitionStart: expired.start, startDate: addDays(expired.acquiredOn, 30), days: 30, note: "Histórico da planilha" },
+    });
+    expect(record.status).toBe(201);
+    const after = await getVacationOverview(await actorOf("juliana"), await idOf("helena"));
+    expect(after.periods.find((p) => p.start === expired.start)).toMatchObject({ remainingDays: 0, status: "completed" });
+
+    const own = await call(recordsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("juliana"), body: { userId: await idOf("juliana"), startDate: "2025-01-06", days: 10 } });
+    expect(own.status).toBe(403);
+  });
+
+  it("início do controle: só G&G/Administrador, e nunca no futuro", async () => {
+    expect((await call(settingsRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("carla"), body: { trackingSince: "2025-01-01" } })).status).toBe(403);
+    expect((await call(settingsRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("juliana"), body: { trackingSince: addDays(today, 10) } })).status).toBe(400);
+    const ok = await call(settingsRoute.PATCH, { path: "/x", method: "PATCH", cookie: await cookie("paula"), body: { trackingSince: `${Number(today.slice(0, 4)) - 2}-01-01` } });
+    expect(ok.status).toBe(200);
+  });
+
+  it("isolamento: outra empresa não enxerga as férias da Aurora", async () => {
+    const sergio = await actorOf("sergio", "horizonte");
+    await expect(getVacationOverview(sergio, await idOf("fernando"))).rejects.toMatchObject({ status: 404 });
+    expect((await listTeamVacations(sergio)).members.every((m) => !m.name.includes("Fernando"))).toBe(true);
+  });
+
+  it("banco: decisão só em nome próprio, sem sobreposição, sem reabrir e sem apagar", async () => {
+    const { db } = await testDatabase();
+    const tenantId = (await userOf("aurora", "carla")).tenantId;
+    const [carla, fernando, camila] = [await idOf("carla"), await idOf("fernando"), await idOf("camila")];
+    const as = <T>(userId: string, fn: (tx: typeof db) => Promise<T>) =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('role', 'luumu_app', true), set_config('app.tenant_id', ${tenantId}, true), set_config('app.user_id', ${userId}, true)`);
+        return fn(tx as unknown as typeof db);
+      });
+    const [rejected] = (
+      (await db.execute(sql`select id from vacation_requests where user_id = ${camila} and status = 'rejected' limit 1`)) as unknown as { rows: { id: string }[] }
+    ).rows;
+    await expectDbError(as(carla, (tx) => tx.execute(sql`update vacation_requests set status = 'approved' where id = ${rejected!.id}`)), /não mudam de situação/);
+    await expectDbError(as(carla, (tx) => tx.execute(sql`delete from vacation_requests where id = ${rejected!.id}`)), /permission denied/);
+    // Pedido em nome de outra pessoa (requested_by) é barrado pela RLS.
+    await expectDbError(
+      as(carla, (tx) => tx.execute(sql`insert into vacation_requests (tenant_id, user_id, acquisition_start, start_date, end_date, days, requested_by) values (${tenantId}, ${fernando}, '2024-03-12', '2031-01-06', '2031-01-10', 5, ${fernando})`)),
+      /row-level security/,
+    );
+    const [approved] = (
+      (await db.execute(sql`select start_date::text as "startDate", acquisition_start::text as "acq" from vacation_requests where user_id = ${fernando} and status = 'approved' order by start_date desc limit 1`)) as unknown as {
+        rows: { startDate: string; acq: string }[];
+      }
+    ).rows;
+    await expectDbError(
+      as(fernando, (tx) =>
+        tx.execute(sql`insert into vacation_requests (tenant_id, user_id, acquisition_start, start_date, end_date, days, requested_by) values (${tenantId}, ${fernando}, ${approved!.acq}, ${approved!.startDate}, ${approved!.startDate}::date + 4, 5, ${fernando})`),
+      ),
+      /sobrepõem/,
+    );
+    await expectDbError(
+      as(fernando, (tx) =>
+        tx.execute(sql`insert into vacation_requests (tenant_id, user_id, acquisition_start, start_date, end_date, days, status, source, requested_by, decided_by, decided_at) values (${tenantId}, ${fernando}, ${approved!.acq}, '2031-02-03', '2031-02-07', 5, 'approved', 'record', ${fernando}, ${fernando}, now())`),
+      ),
+      /not_self_decision/,
+    );
+  });
+});

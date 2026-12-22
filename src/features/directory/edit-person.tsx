@@ -13,7 +13,7 @@ import { Select } from "@/design-system/components/select";
 import { useToast } from "@/design-system/components/toast";
 import { api, ApiError } from "@/lib/api-client";
 import { CONTRACT_LABELS, formatLocation } from "@/lib/format";
-import { JOB_LEVEL_NAMES, POSITION_NAMES } from "@/lib/job-catalog";
+import { levelsForPosition, POSITION_NAMES } from "@/lib/job-catalog";
 
 type Option = { id: string; name: string };
 export type EditPersonOptions = {
@@ -111,6 +111,10 @@ export function EditPersonButton({ person, options, isSelf }: { person: Editable
 
   const tenantPositions = new Set(options.positions.map((p) => p.name));
   const tenantLevels = new Set(options.jobLevels.map((l) => l.name));
+  // Nível disponível conforme o cargo escolhido (cargos de produto: Júnior, Pleno e Sênior).
+  const positionName = form.position.startsWith("id:") ? options.positions.find((p) => byId(p.id) === form.position)?.name : form.position.replace(/^fixo:/, "");
+  const allowedLevels = new Set<string>(levelsForPosition(positionName));
+  const levelName = (value: string) => (value.startsWith("id:") ? options.jobLevels.find((l) => byId(l.id) === value)?.name : value.replace(/^fixo:/, ""));
   const emailInvalid = form.email.trim().length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim());
   const phoneInvalid = form.phone.trim().length > 0 && !/^[+()\d\s-]{8,20}$/.test(form.phone.trim());
   const newLocation = form.location === NEW_LOCATION;
@@ -174,7 +178,16 @@ export function EditPersonButton({ person, options, isSelf }: { person: Editable
             </Field>
             <Field label="Cargo">
               {({ id }) => (
-                <Select id={id} value={form.position} onChange={(e) => set("position", e.target.value)}>
+                <Select
+                  id={id}
+                  value={form.position}
+                  onChange={(e) => {
+                    const position = e.target.value;
+                    const name = position.startsWith("id:") ? options.positions.find((p) => byId(p.id) === position)?.name : position.replace(/^fixo:/, "");
+                    const allowed = new Set<string>(levelsForPosition(name));
+                    setForm((f) => ({ ...f, position, jobLevel: allowed.has(levelName(f.jobLevel) ?? "") ? f.jobLevel : "" }));
+                  }}
+                >
                   {!form.position ? <option value="">Selecione</option> : null}
                   {options.positions.map((p) => (
                     <option key={p.id} value={byId(p.id)}>
@@ -193,12 +206,12 @@ export function EditPersonButton({ person, options, isSelf }: { person: Editable
               {({ id }) => (
                 <Select id={id} value={form.jobLevel} onChange={(e) => set("jobLevel", e.target.value)}>
                   {!form.jobLevel ? <option value="">Selecione</option> : null}
-                  {options.jobLevels.map((l) => (
+                  {options.jobLevels.filter((l) => allowedLevels.has(l.name)).map((l) => (
                     <option key={l.id} value={byId(l.id)}>
                       {l.name}
                     </option>
                   ))}
-                  {JOB_LEVEL_NAMES.filter((name) => !tenantLevels.has(name)).map((name) => (
+                  {levelsForPosition(positionName).filter((name) => !tenantLevels.has(name)).map((name) => (
                     <option key={name} value={byName(name)}>
                       {name}
                     </option>

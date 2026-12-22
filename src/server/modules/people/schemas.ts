@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { JOB_LEVEL_NAMES, POSITION_NAMES } from "@/lib/job-catalog";
+import { isLevelAllowed, JOB_LEVEL_NAMES, POSITION_NAMES } from "@/lib/job-catalog";
 import { CONTRACT_TYPES, EMPLOYMENT_STATUSES } from "@/server/db/schema/organization";
 
 const USER_STATUS_VALUES = ["invited", "active", "inactive"] as const;
@@ -62,7 +62,8 @@ export const personCreateSchema = z.strictObject({
   contractType: z.enum(["clt", "pj", "intern", "apprentice", "temporary"]).default("clt"),
   /** Envia o e-mail de convite na hora (padrão). */
   sendInvite: z.boolean().default(true),
-});
+})
+  .refine((v) => isLevelAllowed(v.position, v.jobLevel), { message: "Este nível não existe para o cargo escolhido.", path: ["jobLevel"] });
 export type PersonCreate = z.infer<typeof personCreateSchema>;
 
 const phoneSchema = z
@@ -111,7 +112,8 @@ export const personUpdateSchema = z
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), "Informe ao menos um campo.")
   .refine((v) => !(v.positionId && v.position), { message: "Escolha um único cargo.", path: ["position"] })
-  .refine((v) => !(v.jobLevelId && v.jobLevel), { message: "Escolha um único nível.", path: ["jobLevel"] });
+  .refine((v) => !(v.jobLevelId && v.jobLevel), { message: "Escolha um único nível.", path: ["jobLevel"] })
+  .refine((v) => isLevelAllowed(v.position, v.jobLevel), { message: "Este nível não existe para o cargo escolhido.", path: ["jobLevel"] });
 export type PersonUpdate = z.infer<typeof personUpdateSchema>;
 
 /** Desativar ou reativar o acesso. */

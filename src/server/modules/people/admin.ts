@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { JOB_LEVEL_NAMES, MANAGERIAL_POSITIONS } from "@/lib/job-catalog";
+import { isLevelAllowed, JOB_LEVEL_NAMES, MANAGERIAL_POSITIONS } from "@/lib/job-catalog";
 import { recordAudit } from "@/server/audit/audit";
 import { sendInvite } from "@/server/auth/invite";
 import { revokeUserSessions, type AuthenticatedActor } from "@/server/auth/session";
@@ -73,6 +73,14 @@ async function findOrCreateJobLevel(tx: Tx, tenantId: string, name: PersonCreate
   await tx.insert(s.jobLevels).values({ tenantId, name, rank: JOB_LEVEL_NAMES.indexOf(name) + 1 }).onConflictDoNothing();
   const [row] = await tx.select({ id: s.jobLevels.id }).from(s.jobLevels).where(eq(s.jobLevels.name, name));
   return row!.id;
+}
+
+/** Cargos de produto têm níveis próprios (Júnior, Pleno, Sênior): vale também na edição por id. */
+async function assertLevelMatchesPosition(tx: Tx, positionId: string | null, jobLevelId: string | null) {
+  if (!positionId || !jobLevelId) return;
+  const [position] = await tx.select({ name: s.positions.name }).from(s.positions).where(eq(s.positions.id, positionId));
+  const [level] = await tx.select({ name: s.jobLevels.name }).from(s.jobLevels).where(eq(s.jobLevels.id, jobLevelId));
+  if (!isLevelAllowed(position?.name, level?.name)) throw badRequest("Este nível não existe para o cargo escolhido.");
 }
 
 export async function createPerson(actor: AuthenticatedActor, input: PersonCreate, meta: Meta) {
@@ -338,6 +346,7 @@ export async function updatePerson(actor: AuthenticatedActor, userId: string, in
         position: next.positionId !== current.positionId || next.jobLevelId !== current.jobLevelId,
         location: next.businessUnitId !== current.businessUnitId,
       };
+      if (moved.position) await assertLevelMatchesPosition(tx, next.positionId, next.jobLevelId);
       if (moved.orgUnit || moved.position || moved.location) {
         if (!next.orgUnitId || !next.positionId) throw badRequest("Informe a área e o cargo da pessoa.");
         const from = current.assignmentFrom ? later(day, current.assignmentFrom) : day;

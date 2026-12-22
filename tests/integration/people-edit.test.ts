@@ -99,6 +99,20 @@ describe("colaboradores: edição dos dados pela gestão", () => {
     expect((await getPerson(juliana.actor, luiza.id)).city).toBeNull();
   });
 
+  it("Product Owner e Product Manager só aceitam Júnior, Pleno e Sênior (por nome ou por id)", async () => {
+    const juliana = await session("juliana");
+    const gabriel = await userOf("aurora", "gabriel");
+    expect((await patch(juliana.cookie, gabriel.id, { position: "Product Owner" })).status).toBe(200);
+    expect(await getPerson(juliana.actor, gabriel.id)).toMatchObject({ position: "Product Owner", level: "Júnior" });
+    expect((await patch(juliana.cookie, gabriel.id, { position: "Product Manager", jobLevel: "Gerente" })).status).toBe(400);
+    const tenant = await tenantOf("aurora");
+    const [specialist] = await rowsOf<{ id: string }>(sql`select id from job_levels where tenant_id = ${tenant.tenantId} and name = 'Especialista'`);
+    const helena = await userOf("aurora", "helena");
+    const res = await patch(juliana.cookie, helena.id, { jobLevelId: specialist!.id });
+    expect(res.status).toBe(400);
+    expect(res.json.detail).toMatch(/nível não existe para o cargo/);
+  });
+
   it("gestor(a): precisa ter o papel Gestor, não pode ser a própria pessoa nem alguém da equipe dela", async () => {
     const juliana = await session("juliana");
     const [fernando, carla, ricardo, camila] = await Promise.all(["fernando", "carla", "ricardo", "camila"].map((k) => userOf("aurora", k)));

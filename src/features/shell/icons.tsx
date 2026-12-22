@@ -15,6 +15,7 @@ import {
   Settings,
   ShieldCheck,
   SquareCheckBig,
+  TreePalm,
   TrendingUp,
   UserRound,
   UsersRound,
@@ -45,4 +46,5 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   settings: Settings,
   audit: ShieldCheck,
   customization: Palette,
+  vacation: TreePalm,
 };

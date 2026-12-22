@@ -2,7 +2,8 @@
  * Catálogo de permissões — fonte única de verdade do RBAC.
  *
  * Domínios separam CONTEÚDO de DADOS DE PESSOAS: um Editor (content.*) não
- * recebe automaticamente nada de people.*, survey.* ou reports.*.
+ * recebe automaticamente nada de people.*, survey.* ou reports.* — a exceção
+ * deliberada é vacation.read (decisão de produto, docs/vacations.md).
  *
  * INTENCIONALMENTE AUSENTE: qualquer permissão de leitura de resposta
  * individual de pesquisa anônima. A capacidade não existe no sistema — nenhum
@@ -64,6 +65,11 @@ export const PERMISSIONS = {
   "learning.assign": { domain: "learning", description: "Atribuir cursos e trilhas", scopes: people },
   "development.read": { domain: "development", description: "Acompanhar PDIs e competências", scopes: people },
   "development.pdi.manage": { domain: "development", description: "Administrar PDIs e competências", scopes: people },
+
+  // Férias (dados de pessoas). Aprovar é da gestão DIRETA — o serviço confere o vínculo.
+  "vacation.read": { domain: "vacation", description: "Acompanhar férias, saldos e prazos de colaboradores", scopes: people },
+  "vacation.approve": { domain: "vacation", description: "Aprovar e recusar pedidos de férias da equipe direta", scopes: people },
+  "vacation.manage": { domain: "vacation", description: "Lançar, aprovar e cancelar férias de qualquer colaborador", scopes: tenantOnly },
 
   // Pesquisas
   "survey.design": { domain: "survey", description: "Criar e editar pesquisas em rascunho", scopes: tenantOnly },

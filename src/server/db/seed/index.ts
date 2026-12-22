@@ -11,6 +11,7 @@ import { seedMoods } from "./wellbeing";
 import { seedUsage } from "./usage";
 import { seedContent } from "./content";
 import { seedSurveys } from "./surveys";
+import { seedVacations } from "./vacations";
 import { DEFAULT_EDITABLE_PROFILE_FIELDS, SEED_FEATURE_FLAGS, SEED_ORGANIZATIONS, seedEmail, type SeedOrganization } from "./data";
 
 /**
@@ -203,6 +204,7 @@ export async function seedDemo(db: Database, password: string): Promise<SeedResu
         await seedMoods(t, seeded.tenantId, seeded.users);
         await seedUsage(t, seeded.tenantId, seeded.users);
         await seedFriends(t, seeded.tenantId, seeded.users);
+        await seedVacations(t, seeded.tenantId, org, seeded.users);
         await enableLearningFor(t, seeded);
         result.set(org.slug, seeded);
       }

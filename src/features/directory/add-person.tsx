@@ -15,7 +15,7 @@ import { Select } from "@/design-system/components/select";
 import { useToast } from "@/design-system/components/toast";
 import { api, ApiError } from "@/lib/api-client";
 import { CONTRACT_LABELS } from "@/lib/format";
-import { JOB_LEVEL_NAMES, POSITION_NAMES } from "@/lib/job-catalog";
+import { levelsForPosition, POSITION_NAMES } from "@/lib/job-catalog";
 
 type Option = { id: string; name: string };
 export type AddPersonOptions = {
@@ -116,7 +116,16 @@ export function AddPersonButton({ options }: { options: AddPersonOptions }) {
           </Field>
           <Field label="Cargo">
             {({ id }) => (
-              <Select id={id} value={form.position} onChange={(e) => set("position", e.target.value)} required>
+              <Select
+                id={id}
+                value={form.position}
+                onChange={(e) => {
+                  const position = e.target.value;
+                  // Cargos de produto têm níveis próprios: limpa um nível que não existe para o novo cargo.
+                  setForm((f) => ({ ...f, position, jobLevel: (levelsForPosition(position) as readonly string[]).includes(f.jobLevel) ? f.jobLevel : "" }));
+                }}
+                required
+              >
                 <option value="">Selecione</option>
                 {POSITION_NAMES.map((name) => (
                   <option key={name} value={name}>
@@ -130,7 +139,7 @@ export function AddPersonButton({ options }: { options: AddPersonOptions }) {
             {({ id }) => (
               <Select id={id} value={form.jobLevel} onChange={(e) => set("jobLevel", e.target.value)} required>
                 <option value="">Selecione</option>
-                {JOB_LEVEL_NAMES.map((name) => (
+                {levelsForPosition(form.position).map((name) => (
                   <option key={name} value={name}>
                     {name}
                   </option>

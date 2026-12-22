@@ -323,6 +323,20 @@
       "when": 1793882714309,
       "tag": "0045_surveys_privacy_audience_security",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797958123059,
+      "tag": "0046_vacations",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797958129352,
+      "tag": "0047_vacations_security",
+      "breakpoints": true
     }
   ]
 }

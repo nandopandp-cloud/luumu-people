@@ -68,6 +68,13 @@ Paginação por cursor: `?cursor=…&limit=…` → `{ items, nextCursor }`.
 | PATCH | `/api/v1/development/actions/:actionId` | liderança; titular só `status` (sem cancelar), `evidence`, `evidenceUrl` | atualiza status, prazo e evidência (`evidenceUrl` só `https://`) |
 | POST | `/api/v1/development/assessments` | `development.pdi.manage` no escopo (nunca sobre si) | registra avaliação `{ userId, competencyId, score 0..100, note? }`; a origem (manager/people) é definida pelo servidor |
 | GET / POST | `/api/v1/development/competencies` | autenticado / `development.pdi.manage` (TENANT) | catálogo de competências da empresa |
+| GET / POST | `/api/v1/vacations` | autenticado | as próprias férias (períodos, saldo, prazos, histórico) / pede férias `{ startDate, days, abonoDays?, note? }` — regras em [vacations.md](vacations.md); nasce em análise |
+| POST | `/api/v1/vacations/:requestId/decision` | `vacation.approve` + gestão direta atual (ou `vacation.manage` TENANT); nunca as próprias | `{ decision: approve \| reject, note? }` (409 se já decidido) |
+| POST | `/api/v1/vacations/:requestId/cancel` | a pessoa (em análise), quem decide (antes do início) ou `vacation.manage` TENANT | `{ note? }`; os dias voltam ao saldo |
+| POST | `/api/v1/vacations/records` | `vacation.manage` (TENANT), nunca para si | lança férias aprovadas `{ userId, startDate, days, abonoDays?, acquisitionStart?, note? }` (histórico) |
+| GET | `/api/v1/vacations/team` | `vacation.read` | pessoas no escopo com situação, pedidos em análise, mapa e indicadores |
+| GET | `/api/v1/vacations/people/:userId` | `vacation.read` no escopo (fora: 404) | férias de uma pessoa |
+| PATCH | `/api/v1/vacations/settings` | `vacation.manage` (TENANT) | início do controle `{ trackingSince }` (não futuro); auditado como `tenant.settings_changed` |
 | GET | `/api/v1/reports/development` | `reports.export` | CSV do desenvolvimento (pessoas no escopo de `development.read` ∩ `reports.export`); células neutralizadas contra injeção de fórmulas; auditado |
 | POST / DELETE | `/api/v1/me/cover` | autenticado | troca (multipart `file`, imagem até 3 MB) ou remove a capa do próprio perfil |
 | GET / PUT | `/api/v1/me/mood` | autenticado | sentimento do dia da própria pessoa: `GET` → `{ mood, note, at, dismissed }`; `PUT { mood: 1..6, note? (≤ 300) }` registra ou muda |
