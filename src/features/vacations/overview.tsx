@@ -10,6 +10,7 @@ import { cn } from "@/design-system/cn";
 import { daysBetween, VACATION_RULES, type AcquisitionPeriod } from "@/lib/vacations";
 import type { VacationOverview } from "@/server/modules/vacations/service";
 import { CancelVacationButton, DecisionButtons } from "./actions";
+import { ApprovalSteps } from "./approval";
 import { brDate, dateRange, deadlineText, PERIOD_STATUS, plural, REQUEST_STATUS } from "./labels";
 
 function Kpi({ label, value, hint, icon: Icon, tone }: { label: string; value: ReactNode; hint?: ReactNode; icon: LucideIcon; tone: string }) {
@@ -97,7 +98,7 @@ export function VacationOverviewView({ overview, actions, setup }: { overview: V
 
       <div className="grid gap-6 2xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <PeriodsCard periods={periods} today={today} />
-        <RulesCard managerName={overview.manager?.name ?? null} self={self} />
+        <RulesCard approval={overview.approvalPath} />
       </div>
 
       <HistoryCard overview={overview} />
@@ -202,7 +203,7 @@ function PeriodsCard({ periods, today }: { periods: AcquisitionPeriod[]; today: 
   );
 }
 
-function RulesCard({ managerName, self }: { managerName: string | null; self: boolean }) {
+function RulesCard({ approval }: { approval: VacationOverview["approvalPath"] }) {
   const R = VACATION_RULES;
   return (
     <Card className="p-5 sm:p-6" as="aside">
@@ -212,7 +213,12 @@ function RulesCard({ managerName, self }: { managerName: string | null; self: bo
           <strong className="text-neutral-900">Quando pedir:</strong> depois de 12 meses de empresa, com pelo menos {R.minAdvanceDays} dias de antecedência.
         </li>
         <li>
-          <strong className="text-neutral-900">Quem aprova:</strong> {managerName ? `${managerName}, ${self ? "sua" : "a"} gestão direta.` : "o time de Gente & Gestão (sem gestão direta cadastrada)."}
+          <strong className="text-neutral-900">Quem aprova:</strong>{" "}
+          {approval.auto
+            ? "ninguém — Head, Diretoria e C-level têm as férias aprovadas na hora."
+            : approval.approvers.length
+              ? `${approval.approvers.map((a) => a.name).join(" e depois ")}${approval.approvers.length > 1 ? ", nessa ordem (a gestão sobe até a Gerência ou acima)" : ""}.`
+              : "o time de Gente & Gestão (sem gestão cadastrada)."}
         </li>
         <li>
           <strong className="text-neutral-900">Dividir:</strong> em até {R.maxParts} partes — uma com {R.mainPartMinDays} dias ou mais e as outras com pelo menos {R.partMinDays}.
@@ -280,15 +286,15 @@ function HistoryCard({ overview }: { overview: VacationOverview }) {
                         {when ? `, ${when.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}
                         {r.decisionNote ? <span className="block max-w-xs truncate" title={r.decisionNote}>“{r.decisionNote}”</span> : null}
                       </>
-                    ) : r.status === "pending" ? (
-                      "Aguardando a gestão"
+                    ) : r.status === "pending" || r.autoApproved ? (
+                      <ApprovalSteps request={r} compact />
                     ) : (
                       "—"
                     )}
                   </Td>
                   <Td data-label="Ações" className="text-right">
                     <span className="inline-flex flex-wrap justify-end gap-2">
-                      {r.canDecide ? <DecisionButtons request={{ id: r.id, name: overview.person.name, startDate: r.startDate, endDate: r.endDate, days: r.days }} /> : null}
+                      {r.canDecide ? <DecisionButtons request={{ id: r.id, name: overview.person.name, startDate: r.startDate, endDate: r.endDate, days: r.days, nextAfterApproval: r.nextAfterApproval }} /> : null}
                       {r.canCancel ? <CancelVacationButton request={{ id: r.id, startDate: r.startDate, endDate: r.endDate, days: r.days }} /> : null}
                     </span>
                   </Td>

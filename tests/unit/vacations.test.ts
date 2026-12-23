@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acquisitionPeriods, addYears, eligibleFrom, overallStatus, periodToDebit, validateVacation, weekday, type VacationEntry } from "@/lib/vacations";
+import { acquisitionPeriods, addYears, approvalChain, approvalProgress, eligibleFrom, overallStatus, periodToDebit, vacationTier, validateVacation, weekday, type VacationEntry } from "@/lib/vacations";
 
 const entry = (over: Partial<VacationEntry> & Pick<VacationEntry, "acquisitionStart" | "startDate" | "days">): VacationEntry => {
   const end = new Date(Date.parse(`${over.startDate}T00:00:00Z`) + (over.days - 1) * 86_400_000).toISOString().slice(0, 10);
@@ -104,5 +104,40 @@ describe("férias — validação do pedido", () => {
     expect(validateVacation({ startDate: monday, days: 30, abonoDays: 0 }, { ...ctx, period: accruing! })).toMatch(/a partir de 03\/06\/2026/);
     // Histórico: sexta-feira, parte de 2 dias e sem antecedência são aceitos.
     expect(validateVacation({ startDate: "2025-10-03", days: 2, abonoDays: 0 }, { ...ctx, mode: "record" })).toBeNull();
+  });
+});
+
+describe("aprovação de férias", () => {
+  it("lê o nível da liderança pelo nome do cargo", () => {
+    for (const p of ["Head de Produto", "Head", "Diretor(a)", "Diretora Comercial", "Chief Product Officer - CPO", "CEO", "Presidente"]) expect(vacationTier(p), p).toBe("executive");
+    for (const p of ["Gerente", "Gerente de Engenharia"]) expect(vacationTier(p), p).toBe("management");
+    for (const p of ["Coordenadora de Design", "Coordenador(a)", "Tech Lead", "Supervisora de Suporte", "Líder Financeiro", "Analista de Dados", "Product Manager", "Diretoria Ops", null]) {
+      expect(vacationTier(p), String(p)).toBe("team");
+    }
+  });
+
+  it("sobe pela gestão até a primeira pessoa de Gerência ou acima", () => {
+    const coord = { id: "c", position: "Coordenadora Comercial" };
+    const lead = { id: "t", position: "Tech Lead" };
+    const manager = { id: "g", position: "Gerente de Engenharia" };
+    const head = { id: "h", position: "Head de Produto" };
+    const ceo = { id: "x", position: "CEO" };
+    expect(approvalChain([coord, ceo]).map((p) => p.id)).toEqual(["c", "x"]);
+    expect(approvalChain([manager, ceo]).map((p) => p.id)).toEqual(["g"]);
+    expect(approvalChain([head, ceo]).map((p) => p.id)).toEqual(["h"]);
+    expect(approvalChain([lead, lead, manager, ceo]).map((p) => p.id)).toEqual(["t", "t", "g"]);
+    // Sem Gerência na cadeia: até o topo.
+    expect(approvalChain([lead, coord]).map((p) => p.id)).toEqual(["t", "c"]);
+    expect(approvalChain([])).toEqual([]);
+  });
+
+  it("andamento: próxima etapa, quem vem depois e se a aprovação encerra o pedido", () => {
+    const chain = [{ id: "c" }, { id: "x" }];
+    expect(approvalProgress(chain, [])).toEqual({ next: { id: "c" }, afterNext: { id: "x" }, final: false });
+    expect(approvalProgress(chain, ["c"])).toEqual({ next: { id: "x" }, afterNext: null, final: true });
+    // G&G cobrindo sem gestão cadastrada: etapa sem dono, encerra.
+    expect(approvalProgress([], [])).toEqual({ next: null, afterNext: null, final: true });
+    // A hierarquia mudou: a nova coordenação aprova de novo.
+    expect(approvalProgress([{ id: "c2" }, { id: "x" }], ["c"]).next).toEqual({ id: "c2" });
   });
 });

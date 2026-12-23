@@ -252,3 +252,54 @@ export function validateVacation(draft: VacationDraft, ctx: ValidationContext): 
 export function exceedsDeadline(draft: VacationDraft, period: AcquisitionPeriod): boolean {
   return endDateOf(draft.startDate, draft.days) > period.concessionEnd;
 }
+
+/* ------------------------------------------------------------- aprovação */
+
+/**
+ * Nível da liderança para a aprovação de férias, lido do NOME do cargo (a empresa não
+ * mantém um campo de nível confiável: "Liderança" cobre de coordenação a C-level).
+ *  - `executive` (Head, Diretor(a), C-level, presidência): férias aprovadas na hora;
+ *    como gestão, a aprovação dela encerra o pedido.
+ *  - `management` (Gerente): pede aprovação à própria gestão; como gestão, encerra o pedido.
+ *  - `team` (todo o resto, inclusive coordenação, supervisão e tech lead): pede aprovação;
+ *    como gestão, aprova a etapa dela e o pedido sobe para a gestão de cima.
+ */
+export type VacationTier = "executive" | "management" | "team";
+
+const EXECUTIVE = /\b(head|diretor|diretora|director|chief|ceo|cfo|cpo|cto|coo|cmo|cio|cro|presidente|vice-presidente|vp)\b/;
+const MANAGEMENT = /\b(gerente)\b/;
+
+export function vacationTier(position: string | null | undefined): VacationTier {
+  const name = (position ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  if (EXECUTIVE.test(name)) return "executive";
+  if (MANAGEMENT.test(name)) return "management";
+  return "team";
+}
+
+/**
+ * Quem aprova, em ordem, as férias de alguém: sobe pela gestão direta (`ancestors`, da
+ * gestão direta para cima) até a primeira pessoa de Gerência ou acima, inclusive. Sem
+ * ninguém desse nível na cadeia, vai até o topo. Lista vazia: sem gestão cadastrada, o
+ * time de Gente & Gestão decide.
+ */
+export function approvalChain<T extends { position: string | null }>(ancestors: T[]): T[] {
+  const chain: T[] = [];
+  for (const person of ancestors) {
+    chain.push(person);
+    if (vacationTier(person.position) !== "team") break;
+  }
+  return chain;
+}
+
+/**
+ * Andamento de um pedido em análise: a próxima etapa é a primeira pessoa da cadeia
+ * (calculada pela hierarquia ATUAL) que ainda não aprovou. `final`: aprovar essa etapa
+ * encerra o pedido. Sem próxima pessoa (sem gestão, ou a cadeia mudou e todas já
+ * aprovaram), o G&G decide e a decisão encerra o pedido.
+ */
+export function approvalProgress<T extends { id: string }>(chain: T[], approvedOwnerIds: (string | null)[]) {
+  const done = new Set(approvedOwnerIds.filter((id): id is string => id !== null));
+  const remaining = chain.filter((person) => !done.has(person.id));
+  const next = remaining[0] ?? null;
+  return { next, afterNext: remaining[1] ?? null, final: remaining.length <= 1 };
+}

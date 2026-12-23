@@ -13,6 +13,7 @@ import { cn } from "@/design-system/cn";
 import type { AcquisitionPeriod } from "@/lib/vacations";
 import type { VacationRequestView } from "@/server/modules/vacations/service";
 import { CancelVacationButton } from "./actions";
+import { ApprovalSteps, awaitingLabel } from "./approval";
 import { brDate, deadlineText, plural } from "./labels";
 
 type Tone = "purple" | "orange" | "green" | "yellow" | "blue" | "red" | "neutral";
@@ -68,7 +69,7 @@ export function historyRows(periods: AcquisitionPeriod[], requests: VacationRequ
         const note = p.start === currentStart ? "Período atual" : status === "vencido" ? "Férias não usufruídas" : status === "em-aquisicao" ? "Em aquisição" : null;
         rows.push({ key: `saldo-${p.start}`, period: p, entry: null, status, days: p.status === "accruing" ? p.entitledDays : p.remainingDays, note });
       }
-      for (const r of mine) rows.push({ key: r.id, period: p, entry: r, status: entryStatus(r, today), days: r.days, note: null });
+      for (const r of mine) rows.push({ key: r.id, period: p, entry: r, status: entryStatus(r, today), days: r.days, note: r.status === "pending" ? awaitingLabel(r) : null });
       return rows;
     });
 }
@@ -139,8 +140,19 @@ function RowDetails({ row, onClose }: { row: Row; onClose: () => void }) {
               {dateOf(e.createdAt)}
               {e.source === "record" && e.requestedByName ? <span className="block text-caption font-normal text-neutral-600">por {e.requestedByName}</span> : null}
             </Detail>
-            {e.decidedByName ? (
-              <Detail label={e.status === "rejected" ? "Recusada por" : "Aprovada por"}>
+            {e.source === "request" && (e.autoApproved || e.steps.length || e.status === "pending") ? (
+              <Detail label="Aprovação">
+                <ApprovalSteps request={e} className="font-normal" />
+              </Detail>
+            ) : null}
+            {e.status === "rejected" && e.decidedByName ? (
+              <Detail label="Recusada por">
+                {e.decidedByName}
+                {e.decidedAt ? <span className="block text-caption font-normal text-neutral-600">{dateOf(e.decidedAt)}</span> : null}
+              </Detail>
+            ) : null}
+            {e.status !== "rejected" && e.decidedByName && !e.steps.length ? (
+              <Detail label="Aprovada por">
                 {e.decidedByName}
                 {e.decidedAt ? <span className="block text-caption font-normal text-neutral-600">{dateOf(e.decidedAt)}</span> : null}
               </Detail>

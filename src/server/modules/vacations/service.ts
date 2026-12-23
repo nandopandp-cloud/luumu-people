@@ -3,6 +3,8 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import {
   acquisitionPeriods,
   addDays,
+  approvalChain,
+  approvalProgress,
   eligibleFrom,
   endDateOf,
   exceedsDeadline,
@@ -10,6 +12,7 @@ import {
   periodToDebit,
   todayInBrazil,
   validateVacation,
+  vacationTier,
   type AcquisitionPeriod,
   type PeriodStatus,
   type VacationEntry,
@@ -31,8 +34,11 @@ import type { VacationCancelInput, VacationDecisionInput, VacationHireDateInput,
  *    férias aprovadas uns dos outros (listPeerVacations).
  *  - PEDIR: só a própria pessoa, de qualquer nível e contrato, com 12 meses de casa e saldo
  *    (regras em src/lib/vacations.ts). Sem gestão direta (topo da hierarquia), o G&G decide.
- *  - APROVAR/RECUSAR: a gestão DIRETA atual (vacation.approve) ou o G&G/Administrador
- *    (vacation.manage na empresa toda). Nunca as próprias férias.
+ *  - APROVAR/RECUSAR: em etapas, subindo pela gestão ATUAL até a primeira pessoa de
+ *    Gerência ou acima (`approvalChain`, nível lido do nome do cargo): analista → coordenação
+ *    → gerência/head. Cada etapa é da pessoa da vez (vacation.approve); o G&G/Administrador
+ *    (vacation.manage na empresa toda) cobre a etapa de quem estiver ausente. Head, Diretoria
+ *    e C-level têm o pedido aprovado na hora. Nunca as próprias férias.
  *  - LANÇAR (histórico ou férias acertadas): a gestão DIRETA atual ou o G&G/Administrador
  *    (vacation.manage na empresa toda), nunca para si.
  *  - DATA DE ADMISSÃO (base dos períodos): a gestão direta informa quando está em branco;
@@ -109,6 +115,8 @@ function peopleSql(where: SQL): SQL {
 type EntryRow = VacationEntry & {
   userId: string;
   source: "request" | "record";
+  autoApproved: boolean;
+  decidedById: string | null;
   note: string | null;
   decisionNote: string | null;
   requestedByName: string | null;
@@ -123,7 +131,8 @@ async function loadEntries(tx: Tx, userCondition: SQL): Promise<EntryRow[]> {
   return rows<EntryRow>(
     await tx.execute(sql`
       select v.id, v.user_id as "userId", v.acquisition_start::text as "acquisitionStart", v.start_date::text as "startDate", v.end_date::text as "endDate",
-             v.days::int as days, v.abono_days::int as "abonoDays", v.status, v.source, v.note, v.decision_note as "decisionNote",
+             v.days::int as days, v.abono_days::int as "abonoDays", v.status, v.source, v.auto_approved as "autoApproved", v.decided_by as "decidedById",
+             v.note, v.decision_note as "decisionNote",
              rb.name as "requestedByName", db.name as "decidedByName", cb.name as "cancelledByName",
              v.created_at as "createdAt", v.decided_at as "decidedAt", v.cancelled_at as "cancelledAt"
       from vacation_requests v
@@ -140,31 +149,139 @@ async function loadEntries(tx: Tx, userCondition: SQL): Promise<EntryRow[]> {
   }));
 }
 
+/* --------------------------------------------------------------- aprovação */
+
+type Ancestor = { id: string; name: string; position: string | null };
+
+/** A cadeia de gestão ATUAL de cada pessoa, da gestão direta para cima (sem ciclos). */
+async function ancestorsOf(tx: Tx, userIds: string[]): Promise<Map<string, Ancestor[]>> {
+  const result = new Map<string, Ancestor[]>(userIds.map((id) => [id, []]));
+  if (!userIds.length) return result;
+  const found = rows<Ancestor & { startId: string }>(
+    await tx.execute(sql`
+      with recursive up(start_id, depth, user_id, path) as (
+        select s.id, 0, s.id, array[s.id]
+        from unnest(array[${sql.join(userIds.map((id) => sql`${id}::uuid`), sql`, `)}]) as s(id)
+        union all
+        select up.start_id, up.depth + 1, mr.manager_id, up.path || mr.manager_id
+        from up join manager_relationships mr on mr.user_id = up.user_id and mr.valid_to is null
+        where up.depth < 10 and not (mr.manager_id = any(up.path))
+      )
+      select up.start_id as "startId", u.id, u.name, p.name as position
+      from up
+      join users u on u.id = up.user_id
+      left join employment_assignments ea on ea.user_id = u.id and ea.valid_to is null
+      left join positions p on p.id = ea.position_id
+      where up.depth > 0
+      order by up.start_id, up.depth`),
+  );
+  for (const { startId, ...person } of found) result.get(startId)?.push(person);
+  return result;
+}
+
+type ApprovalStepRow = { requestId: string; step: number; stepOwnerId: string | null; ownerName: string | null; approvedById: string; approvedByName: string; note: string | null; createdAt: Date };
+
+export type ApprovalStepView = { step: number; ownerName: string | null; approvedByName: string; /** O G&G aprovou a etapa de outra pessoa. */ onBehalf: boolean; note: string | null; createdAt: Date };
+
+type ApprovalInfo = {
+  steps: ApprovalStepView[];
+  /** Pessoa da vez (pedido em análise); nulo: o G&G decide. */
+  next: Ancestor | null;
+  /** Quem recebe o pedido depois desta etapa; nulo: esta etapa encerra o pedido. */
+  afterNext: Ancestor | null;
+  final: boolean;
+};
+
+const NO_APPROVAL: ApprovalInfo = { steps: [], next: null, afterNext: null, final: true };
+
+/** Etapas já aprovadas e a próxima, de cada pedido (a cadeia segue a hierarquia atual). */
+async function approvalInfo(tx: Tx, entries: Pick<EntryRow, "id" | "userId" | "status" | "source">[]): Promise<Map<string, ApprovalInfo>> {
+  const requests = entries.filter((e) => e.source === "request");
+  const result = new Map<string, ApprovalInfo>();
+  if (!requests.length) return result;
+  const steps = rows<ApprovalStepRow>(
+    await tx.execute(sql`
+      select a.request_id as "requestId", a.step::int as step, a.step_owner_id as "stepOwnerId", o.name as "ownerName",
+             a.approved_by as "approvedById", b.name as "approvedByName", a.note, a.created_at as "createdAt"
+      from vacation_approvals a
+      left join users o on o.id = a.step_owner_id
+      join users b on b.id = a.approved_by
+      where a.request_id in (${sql.join(requests.map((e) => sql`${e.id}`), sql`, `)})
+      order by a.request_id, a.step`),
+  );
+  const byRequest = new Map<string, ApprovalStepRow[]>();
+  for (const row of steps) byRequest.set(row.requestId, [...(byRequest.get(row.requestId) ?? []), row]);
+  const pending = requests.filter((e) => e.status === "pending");
+  const ancestors = await ancestorsOf(tx, [...new Set(pending.map((e) => e.userId))]);
+  for (const entry of requests) {
+    const done = byRequest.get(entry.id) ?? [];
+    const views = done.map((r) => ({
+      step: r.step,
+      ownerName: r.ownerName,
+      approvedByName: r.approvedByName,
+      onBehalf: r.stepOwnerId !== r.approvedById,
+      note: r.note,
+      createdAt: new Date(r.createdAt),
+    }));
+    if (entry.status !== "pending") {
+      result.set(entry.id, { ...NO_APPROVAL, steps: views });
+      continue;
+    }
+    const progress = approvalProgress(approvalChain(ancestors.get(entry.userId) ?? []), done.map((r) => r.stepOwnerId));
+    result.set(entry.id, { steps: views, ...progress });
+  }
+  return result;
+}
+
+/** Decide a etapa da vez: a própria pessoa da etapa ou o G&G cobrindo. Nunca as próprias férias. */
+function decidesStep(actor: AuthenticatedActor, entry: Pick<EntryRow, "userId" | "status">, info: ApprovalInfo) {
+  if (entry.status !== "pending" || entry.userId === actor.userId) return false;
+  return (info.next?.id === actor.userId && hasPermissionAnywhere(actor, "vacation.approve")) || hasTenantWide(actor, "vacation.manage");
+}
+
+/** Cancelar: a pessoa (em análise), quem decide ou decidiu (antes do início) ou o G&G (correção). */
+function cancels(actor: AuthenticatedActor, entry: Pick<EntryRow, "userId" | "status" | "startDate" | "decidedById">, info: ApprovalInfo, reports: Set<string>, today: string) {
+  const isSelf = entry.userId === actor.userId;
+  if (entry.status === "pending") return isSelf || decides(actor, entry.userId, reports) || decidesStep(actor, entry, info);
+  if (entry.status !== "approved" || isSelf) return false;
+  if (hasTenantWide(actor, "vacation.manage")) return true;
+  return entry.startDate > today && (decides(actor, entry.userId, reports) || entry.decidedById === actor.userId);
+}
+
 /** Todo contrato tem férias controladas (PJ e estágio com as mesmas regras da CLT): basta a admissão. */
 const isApplicable = (person: PersonRow) => Boolean(person.hireDate);
 const activeEntries = (entries: EntryRow[]) => entries.filter((e) => e.status === "pending" || e.status === "approved");
 
-export type VacationRequestView = Omit<EntryRow, "userId"> & {
+export type VacationRequestView = Omit<EntryRow, "userId" | "decidedById"> & {
   /** Termina depois do fim do período concessivo (pagamento em dobro). */
   exceedsDeadline: boolean;
   canDecide: boolean;
   canCancel: boolean;
+  /** Etapas de aprovação já cumpridas, em ordem. */
+  steps: ApprovalStepView[];
+  /** Em análise: com quem está o pedido (nulo: com o time de Gente & Gestão). */
+  awaiting: { name: string; position: string | null } | null;
+  /** Quem recebe o pedido depois da etapa atual (nulo: a etapa atual encerra). */
+  nextAfterApproval: string | null;
+  /** A etapa atual é do próprio ator (não por cobertura do G&G). */
+  myStep: boolean;
 };
 
-function toView(entry: EntryRow, periods: AcquisitionPeriod[], today: string, actor: AuthenticatedActor, reports: Set<string>): VacationRequestView {
+function toView(entry: EntryRow, periods: AcquisitionPeriod[], today: string, actor: AuthenticatedActor, reports: Set<string>, info: ApprovalInfo = NO_APPROVAL): VacationRequestView {
   const period = periods.find((p) => p.start === entry.acquisitionStart);
-  const decider = decides(actor, entry.userId, reports);
-  const isSelf = entry.userId === actor.userId;
-  const canCancel =
-    (entry.status === "pending" && (isSelf || decider)) ||
-    (entry.status === "approved" && ((decider && entry.startDate > today) || (entry.userId !== actor.userId && hasTenantWide(actor, "vacation.manage"))));
-  const rest: Omit<EntryRow, "userId"> & { userId?: string } = { ...entry };
+  const rest: Omit<EntryRow, "userId" | "decidedById"> & { userId?: string; decidedById?: string | null } = { ...entry };
   delete rest.userId;
+  delete rest.decidedById;
+  const pending = entry.status === "pending";
   return {
     ...rest,
     exceedsDeadline: period ? exceedsDeadline(entry, period) : false,
-    canDecide: entry.status === "pending" && decider,
-    canCancel,
+    canDecide: decidesStep(actor, entry, info),
+    canCancel: cancels(actor, entry, info, reports, today),
+    steps: info.steps,
+    awaiting: pending && info.next ? { name: info.next.name, position: info.next.position } : null,
+    nextAfterApproval: pending && !info.final ? (info.afterNext?.name ?? null) : null,
+    myStep: pending && info.next?.id === actor.userId,
   };
 }
 
@@ -185,6 +302,8 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
     const debit = periodToDebit(periods);
     const eligibleOn = person.hireDate ? eligibleFrom(person.hireDate) : null;
     const approvedAhead = entries.filter((e) => e.status === "approved" && e.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate));
+    const approvals = await approvalInfo(tx, entries);
+    const chain = approvalChain((await ancestorsOf(tx, [userId])).get(userId) ?? []);
     return {
       person: { id: person.id, name: person.name, image: person.image, position: person.position, orgUnit: person.orgUnit, hireDate: person.hireDate, contractType: person.contractType },
       manager: person.managerId ? { id: person.managerId, name: person.managerName } : null,
@@ -202,8 +321,13 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
       onVacation: approvedAhead.some((e) => e.startDate <= today),
       /** Partes pendentes e aprovadas: o formulário valida o pedido com as mesmas regras do servidor. */
       entries: activeEntries(entries).map(({ id, acquisitionStart, startDate, endDate, days, abonoDays, status }) => ({ id, acquisitionStart, startDate, endDate, days, abonoDays, status })),
-      requests: entries.map((e) => toView(e, periods, today, actor, reports)),
+      requests: entries.map((e) => toView(e, periods, today, actor, reports, approvals.get(e.id))),
       isSelf,
+      /**
+       * Quem aprova um pedido novo da pessoa, em ordem. `auto`: Head, Diretoria e C-level,
+       * aprovado na hora. Lista vazia sem `auto`: o time de Gente & Gestão decide.
+       */
+      approvalPath: { auto: vacationTier(person.position) === "executive", approvers: chain.map(({ name, position }) => ({ name, position })) },
       canRequest: isSelf && applicable && debit !== null,
       canRecord: applicable && canRecordFor(actor, userId, reports),
       /** Sem data de admissão não há períodos: a gestão direta (ou o G&G) informa. */
@@ -238,12 +362,10 @@ export type TeamVacationMember = {
   nextVacation: { startDate: string; endDate: string; days: number } | null;
 };
 
-export type TeamVacationEntry = Pick<EntryRow, "id" | "userId" | "startDate" | "endDate" | "days" | "abonoDays" | "status" | "note" | "createdAt"> & {
-  name: string;
-  canDecide: boolean;
-  canCancel: boolean;
-  exceedsDeadline: boolean;
-};
+export type TeamVacationEntry = Pick<EntryRow, "id" | "userId" | "startDate" | "endDate" | "days" | "abonoDays" | "status" | "note" | "createdAt"> &
+  Pick<VacationRequestView, "canDecide" | "canCancel" | "exceedsDeadline" | "steps" | "awaiting" | "nextAfterApproval" | "myStep"> & {
+    name: string;
+  };
 
 export type TeamVacationScope = "times" | "empresa";
 export type TeamVacationFilter = { scope?: TeamVacationScope; orgUnitId?: string };
@@ -319,8 +441,9 @@ export async function listTeamVacations(actor: AuthenticatedActor, filter: TeamV
     });
 
     const visible = entries.filter((e) => names.has(e.userId));
+    const approvals = await approvalInfo(tx, visible.filter((e) => e.status === "pending"));
     const toTeamEntry = (e: EntryRow): TeamVacationEntry => {
-      const view = toView(e, periodsOf.get(e.userId) ?? [], today, actor, reports);
+      const view = toView(e, periodsOf.get(e.userId) ?? [], today, actor, reports, approvals.get(e.id));
       return {
         id: e.id,
         userId: e.userId,
@@ -335,9 +458,17 @@ export async function listTeamVacations(actor: AuthenticatedActor, filter: TeamV
         canDecide: view.canDecide,
         canCancel: view.canCancel,
         exceedsDeadline: view.exceedsDeadline,
+        steps: view.steps,
+        awaiting: view.awaiting,
+        nextAfterApproval: view.nextAfterApproval,
+        myStep: view.myStep,
       };
     };
-    const pending = visible.filter((e) => e.status === "pending").sort((a, b) => a.startDate.localeCompare(b.startDate)).map(toTeamEntry);
+    // Primeiro o que está na vez de quem vê; depois pela data de início.
+    const pending = visible
+      .filter((e) => e.status === "pending")
+      .map(toTeamEntry)
+      .sort((a, b) => Number(b.myStep) - Number(a.myStep) || a.startDate.localeCompare(b.startDate));
     // Mapa: partes aprovadas e em análise do ano passado em diante.
     const mapFrom = `${Number(today.slice(0, 4)) - 1}-01-01`;
     const calendar = visible.filter((e) => (e.status === "approved" || e.status === "pending") && e.endDate >= mapFrom).map(toTeamEntry);
@@ -353,6 +484,8 @@ export async function listTeamVacations(actor: AuthenticatedActor, filter: TeamV
         expired: members.filter((m) => m.status === "expired").length,
         expiring: members.filter((m) => m.status === "expiring").length,
         pending: pending.length,
+        /** Pedidos cuja etapa atual é de quem vê. */
+        awaitingMe: pending.filter((p) => p.myStep).length,
         onVacation: members.filter((m) => m.onVacation).length,
         upcoming: members.filter((m) => !m.onVacation && m.nextVacation && m.nextVacation.startDate <= in30).length,
       },
@@ -500,7 +633,10 @@ async function loadPerson(tx: Tx, userId: string) {
   return person;
 }
 
-/** Pedido da própria pessoa: nasce em análise para a gestão direta. */
+/**
+ * Pedido da própria pessoa: nasce em análise e sobe pela gestão (`approvalChain`). Head,
+ * Diretoria e C-level não precisam de aprovação: o pedido nasce aprovado (`auto_approved`).
+ */
 export async function requestVacation(actor: AuthenticatedActor, input: VacationRequestInput, meta: Meta) {
   return withTenant(actor, async (tx) => {
     const person = await loadPerson(tx, actor.userId);
@@ -516,6 +652,7 @@ export async function requestVacation(actor: AuthenticatedActor, input: Vacation
     const active = activeEntries(entries);
     const problem = validateVacation(input, { period, periodEntries: active.filter((e) => e.acquisitionStart === period.start), personEntries: active, today, mode: "request" });
     if (problem) throw badRequest(problem);
+    const auto = vacationTier(person.position) === "executive";
     const row = await insertEntry(tx, {
       tenantId: actor.tenantId,
       userId: actor.userId,
@@ -524,13 +661,17 @@ export async function requestVacation(actor: AuthenticatedActor, input: Vacation
       endDate: endDateOf(input.startDate, input.days),
       days: input.days,
       abonoDays: input.abonoDays,
-      status: "pending",
+      status: auto ? "approved" : "pending",
       source: "request",
+      autoApproved: auto,
+      decidedAt: auto ? new Date() : null,
       note: input.note || null,
       requestedBy: actor.userId,
     });
-    await audit(tx, actor, "vacation.requested", row.id, actor.userId, meta, { days: input.days, abonoDays: input.abonoDays });
-    return row;
+    await audit(tx, actor, "vacation.requested", row.id, actor.userId, meta, { days: input.days, abonoDays: input.abonoDays, ...(auto ? { autoApproved: true } : {}) });
+    if (auto) return { id: row.id, status: "approved" as const, awaiting: null };
+    const [first] = approvalChain((await ancestorsOf(tx, [actor.userId])).get(actor.userId) ?? []);
+    return { id: row.id, status: "pending" as const, awaiting: first?.name ?? null };
   });
 }
 
@@ -577,41 +718,90 @@ export async function recordVacation(actor: AuthenticatedActor, input: VacationR
 
 async function loadRequest(tx: Tx, actor: AuthenticatedActor, requestId: string) {
   const [entry] = await tx
-    .select({ id: s.vacationRequests.id, userId: s.vacationRequests.userId, status: s.vacationRequests.status, startDate: s.vacationRequests.startDate })
+    .select({
+      id: s.vacationRequests.id,
+      userId: s.vacationRequests.userId,
+      status: s.vacationRequests.status,
+      source: s.vacationRequests.source,
+      startDate: s.vacationRequests.startDate,
+      decidedById: s.vacationRequests.decidedBy,
+    })
     .from(s.vacationRequests)
     .where(eq(s.vacationRequests.id, requestId));
   if (!entry) throw notFound();
   await assertCanRead(tx, actor, entry.userId);
-  return entry as { id: string; userId: string; status: VacationEntryStatus; startDate: string };
+  return entry as { id: string; userId: string; status: VacationEntryStatus; source: "request" | "record"; startDate: string; decidedById: string | null };
 }
 
-/** Aprovar ou recusar um pedido em análise: gestão direta ou G&G, nunca as próprias férias. */
+/** Outra pessoa decidiu este pedido ao mesmo tempo (etapa fora de ordem ou já decidido). */
+function isConcurrentDecision(error: unknown) {
+  for (let e: unknown = error; e && typeof e === "object"; e = (e as { cause?: unknown }).cause) {
+    const { code, message } = e as { code?: unknown; message?: unknown };
+    if (code === "23505") return true;
+    if (code === "P0001" && typeof message === "string" && /fora de ordem|em análise/.test(message)) return true;
+  }
+  return false;
+}
+
+/**
+ * Aprovar ou recusar a etapa da vez de um pedido em análise: a pessoa da etapa (gestão,
+ * subindo até a Gerência ou acima) ou o G&G cobrindo. Aprovar uma etapa intermediária
+ * passa o pedido para a próxima pessoa; a última aprova o pedido. Recusar encerra em
+ * qualquer etapa. Nunca as próprias férias.
+ */
 export async function decideVacation(actor: AuthenticatedActor, requestId: string, input: VacationDecisionInput, meta: Meta) {
-  return withTenant(actor, async (tx) => {
-    const entry = await loadRequest(tx, actor, requestId);
-    if (entry.userId === actor.userId) throw forbidden("Suas férias são aprovadas pela sua gestão direta.");
-    if (!decides(actor, entry.userId, await directReports(tx, actor))) throw forbidden("Quem aprova as férias é a gestão direta da pessoa.");
-    if (entry.status !== "pending") throw conflict("Este pedido já foi decidido.");
-    const status = input.decision === "approve" ? "approved" : "rejected";
-    await tx
-      .update(s.vacationRequests)
-      .set({ status, decisionNote: input.note || null, decidedBy: actor.userId, decidedAt: new Date() })
-      .where(and(eq(s.vacationRequests.id, requestId), eq(s.vacationRequests.status, "pending")));
-    await audit(tx, actor, status === "approved" ? "vacation.approved" : "vacation.rejected", requestId, entry.userId, meta);
-    return { id: requestId, status };
-  });
+  try {
+    return await withTenant(actor, async (tx) => {
+      const entry = await loadRequest(tx, actor, requestId);
+      if (entry.userId === actor.userId) throw forbidden("Suas férias são aprovadas pela sua gestão.");
+      if (entry.status !== "pending") throw conflict("Este pedido já foi decidido.");
+      const info = (await approvalInfo(tx, [entry])).get(entry.id) ?? NO_APPROVAL;
+      if (!decidesStep(actor, entry, info)) {
+        throw forbidden(info.next ? `Esta etapa da aprovação é de ${info.next.name}.` : "Sem gestão cadastrada, quem decide é o time de Gente & Gestão.");
+      }
+      const step = info.steps.length + 1;
+      const now = new Date();
+      if (input.decision === "reject") {
+        await tx
+          .update(s.vacationRequests)
+          .set({ status: "rejected", decisionNote: input.note || null, decidedBy: actor.userId, decidedAt: now })
+          .where(and(eq(s.vacationRequests.id, requestId), eq(s.vacationRequests.status, "pending")));
+        await audit(tx, actor, "vacation.rejected", requestId, entry.userId, meta, { step });
+        return { id: requestId, status: "rejected" as const, awaiting: null };
+      }
+      await tx.insert(s.vacationApprovals).values({
+        tenantId: actor.tenantId,
+        requestId,
+        step,
+        stepOwnerId: info.next?.id ?? null,
+        approvedBy: actor.userId,
+        note: input.note || null,
+      });
+      if (!info.final && info.afterNext) {
+        await audit(tx, actor, "vacation.step_approved", requestId, entry.userId, meta, { step, nextApproverId: info.afterNext.id });
+        return { id: requestId, status: "pending" as const, awaiting: info.afterNext.name };
+      }
+      await tx
+        .update(s.vacationRequests)
+        .set({ status: "approved", decisionNote: input.note || null, decidedBy: actor.userId, decidedAt: now })
+        .where(and(eq(s.vacationRequests.id, requestId), eq(s.vacationRequests.status, "pending")));
+      await audit(tx, actor, "vacation.approved", requestId, entry.userId, meta, { step });
+      return { id: requestId, status: "approved" as const, awaiting: null };
+    });
+  } catch (error) {
+    if (isConcurrentDecision(error)) throw conflict("Este pedido acabou de ser decidido por outra pessoa. Atualize a página.");
+    throw error;
+  }
 }
 
-/** Cancelar: a pessoa (em análise), quem decide (antes do início) ou o G&G (correção). */
+/** Cancelar: a pessoa (em análise), quem decide ou decidiu (antes do início) ou o G&G (correção). */
 export async function cancelVacation(actor: AuthenticatedActor, requestId: string, input: VacationCancelInput, meta: Meta) {
   return withTenant(actor, async (tx) => {
     const entry = await loadRequest(tx, actor, requestId);
     const today = todayInBrazil();
     const isSelf = entry.userId === actor.userId;
-    const decider = decides(actor, entry.userId, await directReports(tx, actor));
-    const allowed =
-      (entry.status === "pending" && (isSelf || decider)) ||
-      (entry.status === "approved" && ((decider && entry.startDate > today) || (!isSelf && hasTenantWide(actor, "vacation.manage"))));
+    const info = entry.status === "pending" ? ((await approvalInfo(tx, [entry])).get(entry.id) ?? NO_APPROVAL) : NO_APPROVAL;
+    const allowed = cancels(actor, entry, info, await directReports(tx, actor), today);
     if (!allowed) {
       if (entry.status === "rejected" || entry.status === "cancelled") throw conflict("Este pedido já foi encerrado.");
       throw forbidden(isSelf ? "Férias aprovadas só podem ser canceladas pela sua gestão ou pelo time de Gente & Gestão." : "Você não pode cancelar estas férias.");

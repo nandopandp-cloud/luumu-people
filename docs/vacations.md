@@ -2,7 +2,7 @@
 
 Substitui a planilha de controle de férias usada pelos times (aba "Controle de férias", uma linha por pessoa e por ano, e aba "Mapa de férias"). O que a planilha calculava à mão — fim do período aquisitivo, limite para começar, dias faltantes e situação — a plataforma **deriva** da data de admissão e das férias registradas.
 
-Código: regras em `src/lib/vacations.ts` (funções puras, usadas no servidor e no formulário), serviço em `src/server/modules/vacations`, telas em `src/features/vacations`, tabela `vacation_requests` (migrations 0046 e 0047).
+Código: regras em `src/lib/vacations.ts` (funções puras, usadas no servidor e no formulário), serviço em `src/server/modules/vacations`, telas em `src/features/vacations`, tabelas `vacation_requests` (migrations 0046 e 0047) e `vacation_approvals` (etapas de aprovação, 0050 e 0051).
 
 ## Conceitos (CLT, arts. 129–145)
 
@@ -36,9 +36,14 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 
 ## Fluxos
 
-1. **Pedir (colaborador, `/ferias`).** Qualquer pessoa, de qualquer nível hierárquico e contrato, depois de 12 meses de empresa. O botão **Solicitar férias** aparece sempre; quando ainda não dá para pedir, explica o motivo e o que destrava (admissão a informar, data dos 12 meses, próximo período). Quem não tem gestão direta (topo da hierarquia) pede ao **G&G/Administrador**, que decide. O pedido debita o período **mais antigo com saldo** (vencidos primeiro) e nasce **em análise**. O formulário mostra as regras ao vivo (retorno, saldo depois, aviso de "termina depois do prazo").
-2. **Decidir (gestão direta).** Quem aprova ou recusa é a gestão **direta atual** da pessoa (`manager_relationships`), com `vacation.approve`. G&G e Administrador (`vacation.manage` na empresa toda) também decidem, para cobrir ausências. A gestão indireta acompanha, mas não decide. Ninguém decide as próprias férias.
-3. **Cancelar.** A pessoa cancela o próprio pedido enquanto está em análise; quem decide cancela férias aprovadas antes do início; o G&G cancela a qualquer tempo (correção). Os dias voltam ao saldo.
+1. **Pedir (colaborador, `/ferias`).** Qualquer pessoa, de qualquer nível hierárquico e contrato, depois de 12 meses de empresa. O botão **Solicitar férias** aparece sempre; quando ainda não dá para pedir, explica o motivo e o que destrava (admissão a informar, data dos 12 meses, próximo período). O pedido debita o período **mais antigo com saldo** (vencidos primeiro) e nasce **em análise** — salvo o de **Head, Diretoria e C-level**, que nasce **aprovado** (`auto_approved`, sem etapa). O formulário mostra quem vai aprovar, em ordem, e as regras ao vivo (retorno, saldo depois, aviso de "termina depois do prazo").
+2. **Aprovar, em etapas (decisão de produto, dez/2026).** O pedido sobe pela gestão **atual** (`manager_relationships`) até a primeira pessoa de **Gerência ou acima**, inclusive, e cada uma aprova **na sua vez** (`vacation.approve`). Exemplos: analista → coordenação → gerente/head; analista com gerente ou head direto → só essa pessoa; coordenação → a gestão de cima; gerente → head/diretoria. Liderança que não é gerência (coordenação, supervisão, tech lead, analista que lidera) aprova a etapa dela e o pedido sobe. Sem ninguém de Gerência ou acima na cadeia, vai até o topo; sem gestão cadastrada, o **G&G/Administrador** decide. Quem ainda não está na vez acompanha o andamento ("aguardando Fulana"), mas não decide.
+   - **Nível pelo nome do cargo** (`vacationTier`): Head, Diretor(a), Chief/CEO/CFO/CPO/CTO/COO…, Presidente e VP = liderança executiva; Gerente = gerência; o resto = time. Não usamos `job_levels` porque o nível "Liderança" cobre de coordenação a C-level. Cargo novo com esses nomes já entra na regra; para mudar a classificação, renomeie o cargo.
+   - **Cada etapa** é uma linha de `vacation_approvals` (de quem era a etapa, quem aprovou, comentário). A última também grava a decisão no pedido (`decided_by`). A cadeia é recalculada pela hierarquia atual: se a gestão mudar no meio, a nova pessoa aprova a etapa dela.
+   - **G&G e Administrador** (`vacation.manage` na empresa toda) **cobrem** a etapa da vez (ausências): a aprovação conta como a etapa daquela pessoa ("aprovou no lugar de…") e o pedido segue para a próxima — o G&G não pula a gerência.
+   - **Recusar** encerra o pedido em qualquer etapa. Ninguém decide as próprias férias.
+   - Na gestão (`/gestao/ferias`, aba Pedidos em análise), os pedidos **na sua vez** vêm primeiro, marcados, e o indicador mostra quantos são. Ainda **não há notificação** (sino ou e-mail) de pedido novo: quem aprova acompanha pela aba.
+3. **Cancelar.** A pessoa cancela o próprio pedido enquanto está em análise (a gestão direta e quem está na vez também); a gestão direta ou quem deu a aprovação final cancela férias aprovadas antes do início; o G&G cancela a qualquer tempo (correção). Os dias voltam ao saldo.
 4. **Lançar (gestão direta ou G&G, `/gestao/ferias/[userId]`).** Para migrar o histórico da planilha ou registrar férias acertadas fora da plataforma: escolhe o período aquisitivo, e o lançamento entra **aprovado** em nome de quem lançou. Só valem datas, saldo e sobreposição (o histórico pode não seguir as regras de pedido). A gestão indireta não lança. Nunca para si.
 
 **Data de admissão.** É a base de tudo, e pode estar **em branco**: na importação real (dez/2026) as datas vieram com a data do cadastro e foram apagadas para a gestão informar a verdadeira. Sem ela, a pessoa aparece como "Sem data de admissão" (filtro e aviso em Gestão → Férias) e não tem períodos. A **gestão direta** informa uma única vez, na tela da pessoa; depois disso só o **G&G/Administrador** corrige (aqui ou na edição do colaborador). Com férias lançadas ou em análise, a data não muda, nem pelo G&G, porque cada lançamento aponta o período aquisitivo da admissão atual: cancele os lançamentos antes. A pessoa não informa a própria. Auditado como `people.updated` (`fields: ["hireDate"]`).
@@ -48,13 +53,13 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 | Papel | Acesso |
 |---|---|
 | Todas as pessoas | as próprias férias (`/ferias`) e, no **calendário do time**, as datas das férias **aprovadas** dos colegas da mesma área (lotação atual), inclusive a liderança lotada nela — sem saldo, vencidas, pedidos em análise, abono ou comentários |
-| Gestor | as próprias + `vacation.read` na **cadeia de gestão** abaixo dela (TEAM_TREE: liderados diretos e indiretos, em qualquer área — o time é a hierarquia, não a área); `vacation.approve` (decide só a equipe direta) |
+| Gestor | as próprias + `vacation.read` na **cadeia de gestão** abaixo dela (TEAM_TREE: liderados diretos e indiretos, em qualquer área — o time é a hierarquia, não a área); `vacation.approve` (aprova a etapa dela na cadeia de aprovação) |
 | Editor | como qualquer pessoa: papel de conteúdo, sem `vacation.*` (a exceção de dez/2026 foi removida) |
 | G&G / People, Administrador | `vacation.read`, `vacation.approve`, `vacation.manage` na empresa toda |
 
 Exemplo: a coordenação vê o próprio time; a gerência vê a coordenação e o time dela; a head vê gerência, coordenação e times — mesmo quando lidera mais de uma área (Produto e Design; Engenharia e Suporte). Ninguém vê a própria gestão nem lideranças do mesmo nível pela gestão de férias.
 
-Gestão (`vacation.approve`) decide, lança o histórico e informa a admissão em branco **somente** de quem tem nela a gestão direta atual.
+Gestão (`vacation.approve`) aprova a **etapa dela** nos pedidos da cadeia abaixo; lança o histórico e informa a admissão em branco **somente** de quem tem nela a gestão direta atual.
 
 Fora do escopo, 404. Na gestão (`/gestao/ferias`), quem lidera abre em **Meus times** (a própria pessoa + a cadeia abaixo dela); G&G/Administrador que também lidera alterna para **Empresa toda** (`?escopo=empresa`), e quem tem esse alcance sem liderar ninguém abre direto na empresa. Quem lidera mais de uma área (ex.: Produto e Design; Engenharia e Suporte) vê abas **por área** (`?area=`), com as áreas da lotação atual das pessoas do escopo; indicadores, pessoas, pedidos e mapa seguem a área escolhida. Depois: indicadores (vencidas, a vencer, pedidos em análise, em férias agora), abas **Pessoas** (busca e filtros por situação), **Pedidos em análise** e **Mapa de férias** (ano a ano, aprovadas e em análise).
 
@@ -67,13 +72,14 @@ Fora do escopo, 404. Na gestão (`/gestao/ferias`), quem lidera abre em **Meus t
 ## Garantias no banco (0047)
 
 - RLS por tenant; pedidos e lançamentos só em nome de quem está logado (`requested_by`).
-- Ciclo fechado por trigger (`app.vacation_requests_guard`): `pending → approved | rejected | cancelled`, `approved → cancelled`; recusado e cancelado são finais; a decisão gravada não muda; decisão e cancelamento só em nome próprio.
+- Ciclo fechado por trigger (`app.vacation_requests_guard`): `pending → approved | rejected | cancelled`, `approved → cancelled`; recusado e cancelado são finais; a decisão gravada não muda; decisão e cancelamento só em nome próprio; pedido nasce em análise (aprovado na hora só o próprio, com `auto_approved`); `pending → approved` só com a etapa final registrada em `vacation_approvals` por quem decide.
+- Etapas (`app.vacation_approvals_guard`, 0051): só `INSERT`, em nome próprio, numeradas em ordem, só em pedidos em análise e nunca nas próprias férias. Quem é a pessoa da etapa (hierarquia + nível do cargo) é decidido no serviço.
 - Nenhuma parte pendente ou aprovada se sobrepõe a outra da mesma pessoa (checagem serializada por pessoa).
 - CHECKs: 1–30 dias, abono 0–10, `end_date = start_date + days - 1`, ninguém decide as próprias férias, lançamento nasce aprovado.
-- Sem `DELETE`: o histórico não se apaga. Auditoria: `vacation.requested`, `vacation.recorded`, `vacation.approved`, `vacation.rejected`, `vacation.cancelled`.
+- Sem `DELETE`: o histórico não se apaga. Auditoria: `vacation.requested` (com `autoApproved` quando nasce aprovado), `vacation.recorded`, `vacation.step_approved` (etapa intermediária, com a próxima pessoa), `vacation.approved`, `vacation.rejected`, `vacation.cancelled`.
 
 ## Próximos passos
 
-- Notificar a gestão de um pedido novo e a pessoa da decisão (sino e e-mail).
+- Notificar quem está na vez de um pedido novo (e a cada etapa) e a pessoa da decisão (sino e e-mail).
 - Calendário de feriados por empresa/localidade.
 - Exportação CSV (`reports.export`) e importação em lote do histórico da planilha.

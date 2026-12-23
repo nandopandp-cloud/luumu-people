@@ -351,6 +351,20 @@
       "when": 1797969363729,
       "tag": "0049_competency_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798058499717,
+      "tag": "0050_vacation_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798058520124,
+      "tag": "0051_vacation_approvals_security",
+      "breakpoints": true
     }
   ]
 }

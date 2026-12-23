@@ -598,6 +598,8 @@ erDiagram
 erDiagram
   users ||--o{ vacation_requests : "tira férias"
   users ||--o{ vacation_requests : "pede, decide ou cancela"
+  vacation_requests ||--o{ vacation_approvals : "etapas de aprovação"
+  users ||--o{ vacation_approvals : "aprova (ou cobre, G&G)"
   employee_profiles ||--|| users : "hire_date define os períodos"
 
   vacation_requests {
@@ -613,11 +615,21 @@ erDiagram
     uuid requested_by FK
     uuid decided_by FK "nunca a própria pessoa"
     uuid cancelled_by FK
+    boolean auto_approved "Head, Diretoria e C-level"
+  }
+
+  vacation_approvals {
+    uuid id PK
+    uuid request_id FK
+    smallint step "1, 2, 3… em ordem"
+    uuid step_owner_id FK "de quem era a etapa (nulo: G&G)"
+    uuid approved_by FK "quem aprovou"
+    text note
   }
 ```
 
 - Os **períodos aquisitivo e concessivo** não são tabela: saem de `employee_profiles.hire_date` (aniversários de admissão). Cada parte de férias aponta o período que debita.
-- Pedido (`request`) nasce `pending` e só a gestão direta atual ou o G&G decide; lançamento do G&G (`record`) nasce `approved`.
+- Pedido (`request`) nasce `pending` e sobe pela gestão atual até a primeira pessoa de Gerência ou acima (nível lido do nome do cargo): cada aprovação é uma linha de `vacation_approvals`, e a última também grava a decisão no pedido. O G&G cobre a etapa de quem estiver ausente. Pedido de Head, Diretoria ou C-level nasce `approved` com `auto_approved`. Lançamento (`record`) nasce `approved`.
 - Ciclo fechado no banco: recusado e cancelado são finais, aprovado só vira cancelado, e nenhuma parte ativa se sobrepõe a outra da mesma pessoa.
 
 ## Social: amigos e conversas

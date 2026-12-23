@@ -59,7 +59,7 @@ test.describe("Férias", () => {
     await expectAccessible(page);
     await dialog.getByRole("button", { name: "Enviar pedido" }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("Pedido enviado para aprovação!").first()).toBeVisible();
+    await expect(page.getByText("Pedido enviado para Carla Mendes!").first()).toBeVisible();
     const row = page.getByRole("row").filter({ hasText: br(start) });
     await expect(row.getByText("Em análise")).toBeVisible();
     await row.getByRole("button", { name: /^Opções de férias/ }).click();
@@ -119,6 +119,47 @@ test.describe("Férias", () => {
     await expect(page.getByRole("button", { name: "Lançar férias" })).toBeVisible();
     await expect(page.getByRole("button", { name: /admissão/ })).toHaveCount(0);
     await expectAccessible(page);
+  });
+
+  test("analista: a coordenação aprova primeiro e o pedido sobe para a diretoria", async ({ page }) => {
+    test.setTimeout(180_000);
+    const start = monday(addDays(todayBR(), 60));
+
+    await signIn(page, "otavio.ferraz@aurora.example");
+    await gotoHydrated(page, "/ferias");
+    await page.getByRole("button", { name: "Solicitar férias" }).click();
+    const dialog = page.getByRole("dialog", { name: "Solicitar férias" });
+    await expect(dialog.getByText("Vanessa Correia aprova primeiro; depois, Fábio Monteiro.")).toBeVisible();
+    await pickDate(page, "Primeiro dia", start);
+    await dialog.getByRole("button", { name: "Enviar pedido" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Pedido enviado para Vanessa Correia!").first()).toBeVisible();
+
+    await page.context().clearCookies();
+    await signIn(page, "vanessa.correia@aurora.example");
+    await gotoHydrated(page, "/gestao/ferias?aba=solicitacoes");
+    const mine = page.getByRole("listitem").filter({ hasText: "Otávio Ferraz" }).filter({ hasText: br(start) });
+    await expect(mine.getByText("Na sua vez")).toBeVisible();
+    await expect(mine.getByText("Depois: Fábio Monteiro")).toBeVisible();
+    await expectAccessible(page);
+    await mine.getByRole("button", { name: /^Aprovar férias Otávio Ferraz/ }).click();
+    const step = page.getByRole("dialog", { name: "Aprovar etapa" });
+    await expect(step.getByText("Depois da sua aprovação, o pedido segue para Fábio Monteiro.")).toBeVisible();
+    await step.getByRole("button", { name: "Aprovar" }).click();
+    await expect(step).toBeHidden();
+    await expect(page.getByText("Etapa aprovada! Agora segue para Fábio Monteiro.").first()).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "Otávio Ferraz" }).filter({ hasText: br(start) }).getByText("Aguardando Fábio Monteiro")).toBeVisible();
+
+    await page.context().clearCookies();
+    await signIn(page, "fabio.monteiro@aurora.example");
+    await gotoHydrated(page, "/gestao/ferias?aba=solicitacoes");
+    const director = page.getByRole("listitem").filter({ hasText: "Otávio Ferraz" }).filter({ hasText: br(start) });
+    await expect(director.getByText("Vanessa Correia aprovou")).toBeVisible();
+    await director.getByRole("button", { name: /^Aprovar férias Otávio Ferraz/ }).click();
+    const final = page.getByRole("dialog", { name: "Aprovar férias" });
+    await final.getByRole("button", { name: "Aprovar" }).click();
+    await expect(final).toBeHidden();
+    await expect(page.getByText("Férias aprovadas!").first()).toBeVisible();
   });
 
   test("férias vencidas: aviso no topo e o histórico já filtrado", async ({ page }) => {

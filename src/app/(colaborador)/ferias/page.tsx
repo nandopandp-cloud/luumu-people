@@ -43,7 +43,7 @@ async function Content({ searchParams }: { searchParams: SP }) {
 
   const action =
     overview.canRequest && overview.debitPeriod ? (
-      <RequestVacationButton size="lg" period={overview.debitPeriod} entries={overview.entries} today={overview.today} managerName={overview.manager?.name ?? null} />
+      <RequestVacationButton size="lg" period={overview.debitPeriod} entries={overview.entries} today={overview.today} approval={overview.approvalPath} />
     ) : (
       <RequestUnavailableButton size="lg" reason={unavailableReason(overview)} />
     );

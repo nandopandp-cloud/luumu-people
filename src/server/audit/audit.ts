@@ -52,6 +52,7 @@ export const AUDIT_ACTIONS = [
   "vacation.requested",
   "vacation.recorded",
   "vacation.approved",
+  "vacation.step_approved",
   "vacation.rejected",
   "vacation.cancelled",
   "survey.created",

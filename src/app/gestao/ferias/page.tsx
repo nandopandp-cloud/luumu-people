@@ -64,7 +64,6 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
     const query = params.toString();
     return (query ? `/gestao/ferias?${query}` : "/gestao/ferias") as Route;
   };
-  const managers = Object.fromEntries(team.members.map((m) => [m.id, m.managerName]));
   const withoutHireDate = team.members.filter((m) => !m.hireDate).length;
   const areaName = team.areas.find((a) => a.id === team.orgUnitId)?.name;
   return (
@@ -102,7 +101,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
       <section aria-label={areaName ? `Indicadores de férias — ${areaName}` : "Indicadores de férias"} className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
         <Kpi label="Férias vencidas" value={team.kpis.expired} hint="pessoas com prazo encerrado" icon={CalendarX2} tone="bg-red-100 text-red-700" />
         <Kpi label="A vencer" value={team.kpis.expiring} hint="último início em até 60 dias" icon={AlarmClock} tone="bg-orange-100 text-orange-700" />
-        <Kpi label="Pedidos em análise" value={team.kpis.pending} hint="aguardando decisão" icon={ClipboardList} tone="bg-yellow-100 text-yellow-800" />
+        <Kpi label="Pedidos em análise" value={team.kpis.pending} hint={team.kpis.awaitingMe ? `${team.kpis.awaitingMe} na sua vez` : "aguardando decisão"} icon={ClipboardList} tone="bg-yellow-100 text-yellow-800" />
         <Kpi label="Em férias agora" value={team.kpis.onVacation} hint={`${team.kpis.upcoming} saem nos próximos 30 dias`} icon={Plane} tone="bg-blue-100 text-blue-700" />
       </section>
       {withoutHireDate ? (
@@ -127,7 +126,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
       {tab === "visao-geral" ? (
         <VacationTeamTable key={`${team.scope}-${team.orgUnitId}-${onlyWithoutHireDate}`} members={team.members} today={team.today} initialFilter={onlyWithoutHireDate ? "sem-admissao" : "todos"} />
       ) : null}
-      {tab === "solicitacoes" ? <PendingRequests requests={team.pending} managers={managers} /> : null}
+      {tab === "solicitacoes" ? <PendingRequests requests={team.pending} /> : null}
       {tab === "mapa" ? <VacationMap members={team.members} entries={team.calendar} today={team.today} /> : null}
     </div>
   );

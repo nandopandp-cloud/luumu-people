@@ -222,21 +222,109 @@ describe("controle de férias", () => {
     expect(helena.periods[0]!.start).toBe("2023-04-10");
   });
 
-  it("qualquer nível e contrato pede férias; sem gestão direta (topo), o G&G decide", async () => {
+  it("Head, Diretoria e C-level não precisam de aprovação: o pedido nasce aprovado", async () => {
     const { db } = await testDatabase();
     const marina = await idOf("marina");
     // CEO, PJ e sem gestão direta.
     await db.execute(sql`update employee_profiles set contract_type = 'pj' where user_id = ${marina}`);
     const overview = await getVacationOverview(await actorOf("marina"));
-    expect(overview).toMatchObject({ applicable: true, canRequest: true, manager: null });
-    const days = overview.debitPeriod!.availableDays;
-    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("marina"), body: { startDate: monday(addDays(today, 45)), days } });
+    expect(overview).toMatchObject({ applicable: true, canRequest: true, manager: null, approvalPath: { auto: true, approvers: [] } });
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("marina"), body: { startDate: monday(addDays(today, 45)), days: overview.debitPeriod!.availableDays } });
     expect(res.status).toBe(201);
-    // Ninguém da cadeia decide (não há); o G&G vê e decide, na visão da empresa toda.
-    const gg = await listTeamVacations(await actorOf("juliana"));
-    expect(gg.pending.find((p) => p.id === res.json.id)).toMatchObject({ canDecide: true });
+    expect(res.json).toMatchObject({ status: "approved", awaiting: null });
+    const after = await getVacationOverview(await actorOf("marina"));
+    expect(after.requests.find((r) => r.id === res.json.id)).toMatchObject({ status: "approved", autoApproved: true, decidedByName: null, steps: [] });
+    // Ninguém tem o que decidir: nem o G&G vê o pedido em análise.
+    const gg = await listTeamVacations(await actorOf("juliana"), { scope: "empresa" });
+    expect(gg.pending.find((p) => p.id === res.json.id)).toBeUndefined();
+    const audit = await db.execute(sql`select action, metadata->>'autoApproved' as auto from audit_logs where resource_id = ${res.json.id}`);
+    expect((audit as unknown as { rows: { action: string; auto: string }[] }).rows).toEqual([{ action: "vacation.requested", auto: "true" }]);
+
+    for (const key of ["carla", "ricardo"]) expect((await getVacationOverview(await actorOf(key))).approvalPath, key).toMatchObject({ auto: true });
+  });
+
+  it("quem aprova: sobe pela gestão até a primeira pessoa de Gerência ou acima", async () => {
+    const path = async (key: string) => (await getVacationOverview(await actorOf(key))).approvalPath;
+    // Analista → coordenação → diretoria.
+    expect(await path("leonardo")).toEqual({ auto: false, approvers: [{ name: "Daniela Prado", position: "Coordenador(a)" }, { name: "André Batista", position: "Diretor(a)" }] });
+    // Coordenação → diretoria; gerência → diretoria: uma etapa.
+    expect((await path("daniela"))!.approvers.map((a) => a.name)).toEqual(["André Batista"]);
+    expect((await path("thiago"))!.approvers.map((a) => a.name)).toEqual(["Ricardo Almeida"]);
+    // Analista com Gerente direto, ou com Head direta: uma etapa.
+    expect((await path("bruno"))!.approvers.map((a) => a.name)).toEqual(["Thiago Nunes"]);
+    expect((await path("fernando"))!.approvers.map((a) => a.name)).toEqual(["Carla Mendes"]);
+    // Liderança que não é gerência (analista que lidera) aprova a etapa dela e o pedido sobe.
+    expect((await path("felipe"))!.approvers.map((a) => a.name)).toEqual(["Renata Gomes", "Ricardo Almeida"]);
+  });
+
+  it("analista: a coordenação aprova primeiro e o pedido sobe para a gestão de cima, cada um na sua vez", async () => {
+    const { db } = await testDatabase();
+    const otavio = await getVacationOverview(await actorOf("otavio"));
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("otavio"), body: { startDate: monday(addDays(today, 60)), days: otavio.debitPeriod!.availableDays } });
+    expect(res.status).toBe(201);
+    expect(res.json).toMatchObject({ status: "pending", awaiting: "Vanessa Correia" });
+    const id = res.json.id as string;
+
+    // A diretoria acompanha, mas ainda não é a vez dela.
+    const fabioView = await listTeamVacations(await actorOf("fabio"));
+    expect(fabioView.pending.find((p) => p.id === id)).toMatchObject({ canDecide: false, myStep: false, awaiting: { name: "Vanessa Correia" } });
+    const early = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("fabio"), params: { requestId: id }, body: { decision: "approve" } });
+    expect(early.status).toBe(403);
+    expect(early.json.detail).toMatch(/Vanessa Correia/);
+
+    const vanessaView = await listTeamVacations(await actorOf("vanessa"));
+    expect(vanessaView.pending.find((p) => p.id === id)).toMatchObject({ canDecide: true, myStep: true, nextAfterApproval: "Fábio Monteiro" });
+    expect(vanessaView.kpis.awaitingMe).toBeGreaterThanOrEqual(1);
+    const first = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("vanessa"), params: { requestId: id }, body: { decision: "approve", note: "Ok pela coordenação" } });
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ status: "pending", awaiting: "Fábio Monteiro" });
+    // A etapa dela já passou.
+    const twice = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("vanessa"), params: { requestId: id }, body: { decision: "approve" } });
+    expect(twice.status).toBe(403);
+
+    const mid = await getVacationOverview(await actorOf("otavio"));
+    expect(mid.requests.find((r) => r.id === id)).toMatchObject({
+      status: "pending",
+      awaiting: { name: "Fábio Monteiro" },
+      steps: [{ step: 1, ownerName: "Vanessa Correia", approvedByName: "Vanessa Correia", onBehalf: false, note: "Ok pela coordenação" }],
+    });
+
+    const final = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("fabio"), params: { requestId: id }, body: { decision: "approve", note: "Boas férias" } });
+    expect(final.json).toMatchObject({ status: "approved", awaiting: null });
+    const done = await getVacationOverview(await actorOf("otavio"));
+    expect(done.requests.find((r) => r.id === id)).toMatchObject({ status: "approved", decidedByName: "Fábio Monteiro", decisionNote: "Boas férias", awaiting: null });
+    expect(done.requests.find((r) => r.id === id)!.steps.map((st) => st.approvedByName)).toEqual(["Vanessa Correia", "Fábio Monteiro"]);
+    const audit = await db.execute(sql`select action from audit_logs where resource_id = ${id} order by created_at`);
+    expect((audit as unknown as { rows: { action: string }[] }).rows.map((r) => r.action)).toEqual(["vacation.requested", "vacation.step_approved", "vacation.approved"]);
+  });
+
+  it("G&G cobre a etapa de quem está ausente sem pular a de cima; recusa encerra em qualquer etapa", async () => {
+    const henrique = await getVacationOverview(await actorOf("henrique"));
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("henrique"), body: { startDate: monday(addDays(today, 75)), days: henrique.debitPeriod!.availableDays } });
+    const id = res.json.id as string;
+    // Juliana (G&G) aprova no lugar da Daniela: o pedido ainda vai para o André.
+    const covered = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("juliana"), params: { requestId: id }, body: { decision: "approve" } });
+    expect(covered.json).toMatchObject({ status: "pending", awaiting: "André Batista" });
+    const view = await getVacationOverview(await actorOf("henrique"));
+    expect(view.requests.find((r) => r.id === id)!.steps).toMatchObject([{ ownerName: "Daniela Prado", approvedByName: "Juliana Mendes", onBehalf: true }]);
+    // A Daniela não decide mais esta etapa.
+    expect((await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("daniela"), params: { requestId: id }, body: { decision: "approve" } })).status).toBe(403);
+    const rejected = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("andre"), params: { requestId: id }, body: { decision: "reject", note: "Fechamento do trimestre" } });
+    expect(rejected.json.status).toBe("rejected");
+  });
+
+  it("sem gestão cadastrada (e fora da liderança), o G&G decide", async () => {
+    const { db } = await testDatabase();
+    const marcos = await idOf("marcos");
+    await db.execute(sql`update manager_relationships set valid_to = current_date - 1 where user_id = ${marcos} and valid_to is null`);
+    const overview = await getVacationOverview(await actorOf("marcos"));
+    expect(overview.approvalPath).toEqual({ auto: false, approvers: [] });
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("marcos"), body: { startDate: monday(addDays(today, 50)), days: overview.debitPeriod!.availableDays } });
+    expect(res.json).toMatchObject({ status: "pending", awaiting: null });
+    const gg = await listTeamVacations(await actorOf("juliana"), { scope: "empresa" });
+    expect(gg.pending.find((p) => p.id === res.json.id)).toMatchObject({ canDecide: true, awaiting: null });
     const ok = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("juliana"), params: { requestId: res.json.id }, body: { decision: "approve" } });
-    expect(ok.status).toBe(200);
+    expect(ok.json.status).toBe("approved");
   });
 
   it("gestão: quem lidera abre em Meus times (todas as áreas que lidera); G&G/Admin alterna para a empresa", async () => {
@@ -327,6 +415,23 @@ describe("controle de férias", () => {
       ),
       /not_self_decision/,
     );
+    // Pedido nasce em análise; aprovado na hora só o próprio, e marcado como tal.
+    await expectDbError(
+      as(fernando, (tx) => tx.execute(sql`insert into vacation_requests (tenant_id, user_id, acquisition_start, start_date, end_date, days, status, requested_by, decided_at) values (${tenantId}, ${fernando}, ${approved!.acq}, '2031-03-03', '2031-03-07', 5, 'approved', ${fernando}, now())`)),
+      /nasce em análise|vacation_requests_decided/,
+    );
+    // Etapas: só em nome próprio, nunca nas próprias férias, em ordem e com a etapa final antes de aprovar.
+    const [pendingReq] = (
+      (await db.execute(sql`select id, user_id as "userId" from vacation_requests where status = 'pending' and user_id = ${camila} limit 1`)) as unknown as { rows: { id: string; userId: string }[] }
+    ).rows;
+    const pendingId = pendingReq?.id ?? (
+      (await db.execute(sql`insert into vacation_requests (tenant_id, user_id, acquisition_start, start_date, end_date, days, requested_by) select ${tenantId}, ${camila}, acquisition_start, '2032-03-01', '2032-03-05', 5, ${camila} from vacation_requests where user_id = ${camila} limit 1 returning id`)) as unknown as { rows: { id: string }[] }
+    ).rows[0]!.id;
+    await expectDbError(as(carla, (tx) => tx.execute(sql`insert into vacation_approvals (tenant_id, request_id, step, step_owner_id, approved_by) values (${tenantId}, ${pendingId}, 1, ${carla}, ${fernando})`)), /row-level security|nome próprio/);
+    await expectDbError(as(camila, (tx) => tx.execute(sql`insert into vacation_approvals (tenant_id, request_id, step, step_owner_id, approved_by) values (${tenantId}, ${pendingId}, 1, ${carla}, ${camila})`)), /próprias férias/);
+    await expectDbError(as(carla, (tx) => tx.execute(sql`insert into vacation_approvals (tenant_id, request_id, step, step_owner_id, approved_by) values (${tenantId}, ${pendingId}, 2, ${carla}, ${carla})`)), /fora de ordem/);
+    await expectDbError(as(carla, (tx) => tx.execute(sql`update vacation_requests set status = 'approved', decided_by = ${carla}, decided_at = now() where id = ${pendingId}`)), /sem a etapa registrada/);
+    await expectDbError(as(carla, (tx) => tx.execute(sql`delete from vacation_approvals`)), /permission denied/);
   });
 
   it("calendário do time na área do colaborador: liderança vê a cadeia; os demais, a área (só datas aprovadas)", async () => {

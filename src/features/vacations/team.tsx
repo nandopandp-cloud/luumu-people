@@ -14,6 +14,7 @@ import { Table, Td, Th, THead, Tr } from "@/design-system/components/table";
 import { cn } from "@/design-system/cn";
 import type { TeamVacationEntry, TeamVacationMember } from "@/server/modules/vacations/service";
 import { CancelVacationButton, DecisionButtons } from "./actions";
+import { ApprovalSteps } from "./approval";
 import { brDate, dateRange, deadlineText, PERIOD_STATUS, plural, REQUEST_STATUS } from "./labels";
 
 const PAGE = 20;
@@ -192,11 +193,14 @@ export function VacationTeamTable({ members, today, initialFilter = "todos" }: {
   );
 }
 
-/** Pedidos em análise: quem decide vê Aprovar/Recusar; os demais acompanham. */
-export function PendingRequests({ requests, managers }: { requests: TeamVacationEntry[]; managers: Record<string, string | null> }) {
+/** Pedidos em análise: quem está na vez (ou o G&G) vê Aprovar/Recusar; os demais acompanham o andamento. */
+export function PendingRequests({ requests }: { requests: TeamVacationEntry[] }) {
   return (
     <Card className="p-5 sm:p-6">
-      <CardHeader title="Pedidos em análise" description="Ordenados pela data de início. Quem aprova é a gestão direta da pessoa." />
+      <CardHeader
+        title="Pedidos em análise"
+        description="Cada pedido sobe pela gestão até a Gerência ou acima: a coordenação aprova primeiro e depois a gestão de cima. Primeiro os que estão na sua vez."
+      />
       {requests.length === 0 ? (
         <EmptyState compact title="Nenhum pedido aguardando" description="Os novos pedidos de férias aparecem aqui." />
       ) : (
@@ -204,15 +208,16 @@ export function PendingRequests({ requests, managers }: { requests: TeamVacation
           {requests.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
               <div className="min-w-0">
-                <p className="font-semibold text-neutral-900">{r.name}</p>
+                <p className="flex flex-wrap items-center gap-2 font-semibold text-neutral-900">
+                  {r.name}
+                  {r.myStep ? <Badge tone="yellow">Na sua vez</Badge> : null}
+                </p>
                 <p className="text-body-sm text-neutral-700">
                   {dateRange(r.startDate, r.endDate)} · {plural(r.days, "dia", "dias")}
                   {r.abonoDays ? ` + ${plural(r.abonoDays, "dia vendido", "dias vendidos")}` : ""}
                 </p>
-                <p className="text-caption text-neutral-600">
-                  Pedido em {r.createdAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}
-                  {r.canDecide ? "" : ` · aguardando ${managers[r.userId] ?? "o time de Gente & Gestão"}`}
-                </p>
+                <p className="text-caption text-neutral-600">Pedido em {r.createdAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</p>
+                <ApprovalSteps request={r} compact className="mt-1.5" />
                 {r.note ? <p className="mt-1 max-w-xl text-body-sm text-neutral-700">“{r.note}”</p> : null}
                 {r.exceedsDeadline ? (
                   <Badge tone="orange" className="mt-1.5">
@@ -221,7 +226,7 @@ export function PendingRequests({ requests, managers }: { requests: TeamVacation
                 ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
-                {r.canDecide ? <DecisionButtons request={{ id: r.id, name: r.name, startDate: r.startDate, endDate: r.endDate, days: r.days }} /> : null}
+                {r.canDecide ? <DecisionButtons request={{ id: r.id, name: r.name, startDate: r.startDate, endDate: r.endDate, days: r.days, nextAfterApproval: r.nextAfterApproval }} /> : null}
                 {!r.canDecide && r.canCancel ? <CancelVacationButton request={{ id: r.id, name: r.name, startDate: r.startDate, endDate: r.endDate, days: r.days }} /> : null}
               </div>
             </li>

@@ -20,14 +20,14 @@ function useSubmit(onDone: () => void) {
   const toast = useToast();
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  function submit(fn: () => Promise<unknown>, success: string) {
+  function submit<T>(fn: () => Promise<T>, success: string | ((result: T) => string)) {
     setError(null);
     startTransition(async () => {
       try {
-        await fn();
+        const result = await fn();
         onDone();
         router.refresh();
-        toast({ tone: "success", title: success });
+        toast({ tone: "success", title: typeof success === "string" ? success : success(result) });
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Não foi possível salvar. Tente novamente.");
       }
@@ -135,8 +135,21 @@ function DraftFields({
   );
 }
 
-/** "Solicitar férias": a própria pessoa, com 12 meses de casa e saldo. A gestão direta decide. */
-export function RequestVacationButton({ period, entries, today, managerName, size }: { period: AcquisitionPeriod; entries: VacationEntry[]; today: string; managerName: string | null; size?: "md" | "lg" }) {
+/** Quem aprova um pedido novo (overview.approvalPath). */
+export type ApprovalPath = { auto: boolean; approvers: { name: string; position: string | null }[] };
+
+/** Resposta do pedido e da decisão: situação e com quem o pedido está agora. */
+type DecisionResult = { status: "pending" | "approved" | "rejected"; awaiting: string | null };
+
+function approvalText(path: ApprovalPath) {
+  if (path.auto) return "Como Head, Diretoria ou C-level, suas férias são aprovadas na hora, sem etapa de aprovação.";
+  if (!path.approvers.length) return "Como você não tem gestão cadastrada, o time de Gente & Gestão recebe o pedido para aprovar.";
+  const [first, ...rest] = path.approvers;
+  return rest.length ? `${first!.name} aprova primeiro; depois, ${rest.map((a) => a.name).join(" e depois ")}.` : `${first!.name} recebe o pedido para aprovar.`;
+}
+
+/** "Solicitar férias": a própria pessoa, com 12 meses de casa e saldo. Sobe pela gestão até a Gerência ou acima. */
+export function RequestVacationButton({ period, entries, today, approval, size }: { period: AcquisitionPeriod; entries: VacationEntry[]; today: string; approval: ApprovalPath; size?: "md" | "lg" }) {
   const [open, setOpen] = useState(false);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [days, setDays] = useState(String(Math.min(period.availableDays, VACATION_RULES.entitlementDays)));
@@ -161,7 +174,7 @@ export function RequestVacationButton({ period, entries, today, managerName, siz
       title="Solicitar férias"
       description={
         <>
-          Debita o período aquisitivo de {dateRange(period.start, period.end)}. {managerName ? `${managerName} recebe o pedido para aprovar.` : "Como você não tem gestão direta cadastrada, o time de Gente & Gestão recebe o pedido para aprovar."}
+          Debita o período aquisitivo de {dateRange(period.start, period.end)}. {approvalText(approval)}
         </>
       }
       trigger={
@@ -175,7 +188,10 @@ export function RequestVacationButton({ period, entries, today, managerName, siz
         onSubmit={(e) => {
           e.preventDefault();
           if (!valid || !startDate) return;
-          submit(() => api("/api/v1/vacations", { method: "POST", body: { startDate, days: toInt(days), abonoDays: abono, note: note.trim() || null } }), "Pedido enviado para aprovação!");
+          submit(
+            () => api<DecisionResult>("/api/v1/vacations", { method: "POST", body: { startDate, days: toInt(days), abonoDays: abono, note: note.trim() || null } }),
+            (r) => (r.status === "approved" ? "Férias aprovadas! Já estão no seu calendário." : `Pedido enviado para ${r.awaiting ?? "o time de Gente & Gestão"}!`),
+          );
         }}
       >
         {error ? <Alert tone="error" title={error} /> : null}
@@ -192,9 +208,9 @@ export function RequestVacationButton({ period, entries, today, managerName, siz
           setAbono={setAbono}
           note={note}
           setNote={setNote}
-          noteLabel="Mensagem para a gestão (opcional)"
+          noteLabel={approval.auto ? "Observação (opcional)" : "Mensagem para a gestão (opcional)"}
         />
-        <Footer pending={pending} onCancel={() => setOpen(false)} label="Enviar pedido" disabled={!valid} />
+        <Footer pending={pending} onCancel={() => setOpen(false)} label={approval.auto ? "Registrar férias" : "Enviar pedido"} disabled={!valid} />
       </form>
     </Modal>
   );
@@ -278,13 +294,13 @@ export function RecordVacationButton({ userId, personName, periods, entries, tod
   );
 }
 
-type RequestSummary = { id: string; name?: string; startDate: string; endDate: string; days: number };
+type RequestSummary = { id: string; name?: string; startDate: string; endDate: string; days: number; /** Quem recebe o pedido depois desta etapa (nulo: a etapa encerra). */ nextAfterApproval?: string | null };
 
 function describe(r: RequestSummary) {
   return `${r.name ? `${r.name}: ` : ""}${dateRange(r.startDate, r.endDate)} (${plural(r.days, "dia", "dias")})`;
 }
 
-/** Aprovar ou recusar um pedido em análise (gestão direta ou G&G). */
+/** Aprovar ou recusar a etapa da vez de um pedido em análise (a gestão da vez ou o G&G cobrindo). */
 export function DecisionButtons({ request, size = "sm" }: { request: RequestSummary; size?: "sm" | "md" }) {
   const [mode, setMode] = useState<"approve" | "reject" | null>(null);
   const [note, setNote] = useState("");
@@ -309,16 +325,22 @@ export function DecisionButtons({ request, size = "sm" }: { request: RequestSumm
             setError(null);
           }
         }}
-        title={approve ? "Aprovar férias" : "Recusar férias"}
-        description={describe(request)}
+        title={approve ? (request.nextAfterApproval ? "Aprovar etapa" : "Aprovar férias") : "Recusar férias"}
+        description={
+          <>
+            {describe(request)}
+            {approve && request.nextAfterApproval ? <span className="mt-1 block">Depois da sua aprovação, o pedido segue para {request.nextAfterApproval}.</span> : null}
+            {!approve ? <span className="mt-1 block">A recusa encerra o pedido, em qualquer etapa.</span> : null}
+          </>
+        }
       >
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
             submit(
-              () => api(`/api/v1/vacations/${request.id}/decision`, { method: "POST", body: { decision: mode, note: note.trim() || null } }),
-              approve ? "Férias aprovadas!" : "Pedido recusado.",
+              () => api<DecisionResult>(`/api/v1/vacations/${request.id}/decision`, { method: "POST", body: { decision: mode, note: note.trim() || null } }),
+              (r) => (r.status === "rejected" ? "Pedido recusado." : r.status === "pending" ? `Etapa aprovada! Agora segue para ${r.awaiting}.` : "Férias aprovadas!"),
             );
           }}
         >

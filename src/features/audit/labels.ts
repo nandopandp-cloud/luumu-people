@@ -47,6 +47,7 @@ export const AUDIT_LABELS: Record<AuditAction, string> = {
   "vacation.requested": "Férias solicitadas",
   "vacation.recorded": "Férias lançadas pelo G&G",
   "vacation.approved": "Férias aprovadas",
+  "vacation.step_approved": "Etapa de aprovação de férias",
   "vacation.rejected": "Férias recusadas",
   "vacation.cancelled": "Férias canceladas",
   "survey.created": "Pesquisa criada",
