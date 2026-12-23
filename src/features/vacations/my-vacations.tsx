@@ -1,4 +1,4 @@
-import { CalendarDays, CalendarX2, Check, CircleCheck, Clock3, Hourglass, Info, Plane, TriangleAlert, UsersRound, type LucideIcon } from "lucide-react";
+import { ArrowRight, CalendarDays, CalendarX2, Check, CircleCheck, Clock3, Hourglass, Info, Plane, TriangleAlert, UsersRound, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { Route } from "next";
 import type { ReactNode } from "react";
@@ -24,16 +24,19 @@ export function VacationsHero() {
       </div>
       <div aria-hidden className="pointer-events-none absolute -top-4 right-0 hidden w-[min(520px,52%)] lg:block">
         {/* eslint-disable-next-line @next/next/no-img-element -- arte estática e decorativa */}
-        <img src="/images/vacations/hero-beach.webp" alt="" width={1038} height={470} className="h-auto w-full" draggable={false} />
+        <img src="/images/vacations/hero-beach.webp" alt="" width={1038} height={470} className="h-auto w-full animate-float" draggable={false} />
       </div>
     </section>
   );
 }
 
-function SummaryCard({ label, value, hint, icon: Icon, tone, big }: { label: string; value: ReactNode; hint?: ReactNode; icon: LucideIcon; tone: string; big?: boolean }) {
+function SummaryCard({ label, value, hint, icon: Icon, tone, big, index = 0 }: { label: string; value: ReactNode; hint?: ReactNode; icon: LucideIcon; tone: string; big?: boolean; index?: number }) {
   return (
-    <div className="card flex items-center gap-4 p-5">
-      <span className={cn("flex size-14 shrink-0 items-center justify-center rounded-full", tone)}>
+    <div
+      className="card group flex animate-fade-in items-center gap-4 p-5 transition-[transform,box-shadow] duration-300 ease-out-soft [animation-fill-mode:backwards] hover:-translate-y-1 hover:shadow-md"
+      style={{ animationDelay: `${index * 60}ms` }}
+    >
+      <span className={cn("flex size-14 shrink-0 items-center justify-center rounded-full transition-transform duration-300 ease-out-soft group-hover:scale-110 group-hover:-rotate-6", tone)}>
         <Icon aria-hidden className="size-6" />
       </span>
       <div className="min-w-0">
@@ -54,9 +57,9 @@ export function VacationSummary({ overview }: { overview: VacationOverview }) {
     <section aria-label="Resumo das férias" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.25fr)]">
       <SummaryCard label="Saldo disponível" value={plural(overview.availableDays, "dia", "dias")} icon={CalendarDays} tone="bg-purple-100 text-purple-600" big />
       {expired ? (
-        <SummaryCard label="Dias vencidos" value={<span className="text-red-700">{plural(expired, "dia", "dias")}</span>} icon={TriangleAlert} tone="bg-red-50 text-red-700" big />
+        <SummaryCard label="Dias vencidos" value={<span className="text-red-700">{plural(expired, "dia", "dias")}</span>} icon={TriangleAlert} tone="bg-red-50 text-red-700" big index={1} />
       ) : (
-        <SummaryCard label="Dias vencidos" value="Nenhum" icon={CircleCheck} tone="bg-green-100 text-green-700" big />
+        <SummaryCard label="Dias vencidos" value="Nenhum" icon={CircleCheck} tone="bg-green-100 text-green-700" big index={1} />
       )}
       <SummaryCard
         label={overview.onVacation ? "Em férias" : "Próximas férias"}
@@ -64,6 +67,7 @@ export function VacationSummary({ overview }: { overview: VacationOverview }) {
         hint={next ? plural(next.days, "dia", "dias") : undefined}
         icon={Plane}
         tone="bg-blue-100 text-blue-700"
+        index={2}
       />
       <SummaryCard
         label="Aquisitivo atual"
@@ -71,6 +75,7 @@ export function VacationSummary({ overview }: { overview: VacationOverview }) {
         hint={accruing ? `+${VACATION_RULES.entitlementDays} dias ao completar` : undefined}
         icon={Hourglass}
         tone="bg-orange-50 text-orange-600"
+        index={3}
       />
     </section>
   );
@@ -85,8 +90,8 @@ const BANNER = {
 function Banner({ tone, icon: Icon, title, children, href }: { tone: keyof typeof BANNER; icon: LucideIcon; title: string; children: ReactNode; href?: Route }) {
   const t = BANNER[tone];
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={cn("mb-6 flex flex-wrap items-center gap-4 rounded-xl border px-4 py-4 sm:px-5", t.box)}>
-      <span aria-hidden className={cn("flex size-14 shrink-0 items-center justify-center rounded-full", t.icon)}>
+    <div role={tone === "error" ? "alert" : "status"} className={cn("mb-6 flex animate-fade-in flex-wrap items-center gap-4 rounded-xl border px-4 py-4 [animation-delay:200ms] [animation-fill-mode:backwards] sm:px-5", t.box)}>
+      <span aria-hidden className={cn("flex size-14 shrink-0 items-center justify-center rounded-full", tone !== "info" && "animate-pulse-ring", t.icon)}>
         <Icon className="size-6" />
       </span>
       <div className="min-w-0 flex-1">
@@ -94,8 +99,15 @@ function Banner({ tone, icon: Icon, title, children, href }: { tone: keyof typeo
         <div className="mt-0.5 text-body-sm text-neutral-700">{children}</div>
       </div>
       {href ? (
-        <Link href={href} className={cn("inline-flex h-10 shrink-0 items-center rounded-full border bg-white px-5 text-body-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500", t.button)}>
+        <Link
+          href={href}
+          className={cn(
+            "group inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border bg-white px-5 text-body-sm font-semibold transition-[background-color,box-shadow,transform] duration-200 hover:shadow-md active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500",
+            t.button,
+          )}
+        >
           Ver detalhes
+          <ArrowRight aria-hidden className="size-4 -translate-x-1 opacity-0 transition-[transform,opacity] duration-200 group-hover:translate-x-0 group-hover:opacity-100" />
         </Link>
       ) : null}
     </div>
@@ -154,11 +166,11 @@ export function VacationTabs({ current, action }: { current: VacationTab; action
                   href={(value === "periodos" ? "/ferias" : `/ferias?aba=${value}`) as Route}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "inline-flex h-12 items-center gap-2.5 whitespace-nowrap rounded-xl border-2 px-5 text-body-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500",
-                    active ? "border-purple-500 bg-purple-50 text-purple-700" : "border-transparent bg-white/70 text-neutral-800 hover:bg-white hover:text-purple-600",
+                    "group inline-flex h-12 items-center gap-2.5 whitespace-nowrap rounded-xl border-2 px-5 text-body-sm font-semibold transition-[background-color,border-color,color,box-shadow,transform] duration-200 ease-out-soft active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500",
+                    active ? "border-purple-500 bg-purple-50 text-purple-700 shadow-sm" : "border-transparent bg-white/70 text-neutral-800 hover:-translate-y-0.5 hover:bg-white hover:text-purple-600 hover:shadow-md",
                   )}
                 >
-                  <Icon aria-hidden className="size-5" />
+                  <Icon aria-hidden className={cn("size-5 transition-transform duration-300 ease-out-soft", active ? "scale-110" : "group-hover:-rotate-6 group-hover:scale-110")} />
                   {label}
                 </Link>
               </li>
@@ -185,17 +197,17 @@ function PeriodTimeline({ period, today }: { period: AcquisitionPeriod; today: s
     <div className="mt-6">
       <div aria-hidden className="relative mx-[12%] h-6">
         <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-purple-100" />
-        <span className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-purple-500" style={{ width: `${(first * 50 + second * 50).toFixed(2)}%` }} />
+        <span className="absolute left-0 top-1/2 -mt-0.5 h-1 origin-left animate-grow-x rounded-full bg-purple-500 [animation-delay:250ms] [animation-duration:900ms]" style={{ width: `${(first * 50 + second * 50).toFixed(2)}%` }} />
         {steps.map((s, i) => (
           <span
             key={s.label}
             className={cn(
-              "absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full",
-              s.done ? "bg-purple-500 text-white ring-4 ring-purple-100" : "border-2 border-purple-200 bg-white",
+              "absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full transition-shadow duration-300 hover:ring-8",
+              s.done ? "bg-purple-500 text-white ring-4 ring-purple-100" : "border-2 border-purple-200 bg-white ring-purple-50",
             )}
             style={{ left: `${i * 50}%` }}
           >
-            {s.done ? <Check className="size-3.5" strokeWidth={3} /> : null}
+            {s.done ? <Check className="size-3.5 animate-pop-in [animation-fill-mode:backwards]" strokeWidth={3} style={{ animationDelay: `${300 + i * 300}ms` }} /> : null}
           </span>
         ))}
       </div>
@@ -216,9 +228,9 @@ function PeriodTimeline({ period, today }: { period: AcquisitionPeriod; today: s
 /** "Período atual": de onde sai o próximo pedido, se já dá para pedir e a linha do tempo. */
 export function CurrentPeriodCard({ period, today, message }: { period: AcquisitionPeriod; today: string; message: string }) {
   return (
-    <section aria-labelledby="periodo-atual" className="card relative overflow-hidden p-6">
+    <section aria-labelledby="periodo-atual" className="card group relative overflow-hidden p-6 transition-shadow duration-300 hover:shadow-md">
       <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 hidden h-36 sm:flex w-52 items-center justify-center pl-2 pt-6 rounded-[48%_52%_44%_56%/60%_40%_60%_40%] bg-green-50">
-        <CalendarDays className="size-12 text-green-600" strokeWidth={1.75} />
+        <CalendarDays className="size-12 text-green-600 transition-transform duration-500 ease-out-soft group-hover:-rotate-6 group-hover:scale-110" strokeWidth={1.75} />
       </div>
       <div className="relative">
         <Badge tone="green">{period.status === "accruing" ? "Em aquisição" : "Período atual"}</Badge>
@@ -235,9 +247,9 @@ export function CurrentPeriodCard({ period, today, message }: { period: Acquisit
 /** "Próximo período": quando começa e termina, com os 30 dias estimados. */
 export function NextPeriodCard({ period }: { period: { start: string; end: string; acquiredOn: string } }) {
   return (
-    <section aria-labelledby="proximo-periodo" className="card p-4">
-      <div className="h-full rounded-xl bg-purple-50 p-5">
-        <span aria-hidden className="flex size-12 items-center justify-center rounded-full bg-purple-100 text-purple-600">
+    <section aria-labelledby="proximo-periodo" className="card group p-4 transition-shadow duration-300 hover:shadow-md">
+      <div className="h-full rounded-xl bg-purple-50 p-5 transition-colors duration-300 group-hover:bg-purple-100/70">
+        <span aria-hidden className="flex size-12 items-center justify-center rounded-full bg-purple-100 text-purple-600 transition-transform duration-300 ease-out-soft group-hover:-rotate-6 group-hover:scale-110 group-hover:bg-white">
           <CalendarDays className="size-6" />
         </span>
         <h2 id="proximo-periodo" className="mt-4 text-h4 font-semibold text-neutral-900">

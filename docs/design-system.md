@@ -54,6 +54,7 @@ Fontes: o styleguide da Luumu People e os mockups de interface. Código em `src/
 | Skeleton, Alert | `feedback.tsx` |
 | EmptyState | `empty-state.tsx` (com mascote) |
 | Tooltip, Menu, Modal, Drawer | Radix: foco preso, Esc fecha, ARIA |
+| RichTooltip, TooltipGroup | `tooltip.tsx`: cartão claro que abre ao passar o mouse **ou focar** (Esc fecha), só com informação; dentro de um `TooltipGroup`, passar de um gatilho ao vizinho abre o próximo sem espera (faixas do calendário de férias) |
 | Breadcrumb, CursorPagination | `navigation.tsx` |
 | Table (vira lista no mobile) | `table.tsx` |
 | Logo, Wordmark, Mascot | `brand.tsx` |
@@ -80,6 +81,7 @@ Paleta categórica em ordem fixa, validada para daltonismo: `--color-chart-1..5`
 - **Estados:** toda tela trata carregamento (skeleton no formato final), vazio (mascote + próximo passo), erro (mensagem humana + código), permissão negada (`forbidden.tsx`) e "em breve" (`ComingSoon`, nunca dados falsos).
 - **Responsivo:** a sidebar vira barra inferior (colaborador) ou gaveta (gestão); tabelas viram listas.
 - **Chat flutuante:** a barra "Conversas" fica no canto inferior direito em toda a plataforma (fora da página /conversas), com janelas de conversa que acompanham a navegação; o fim do conteúdo reserva o espaço dela. "Nova conversa" (na barra, na lista e no topo de /conversas) abre a escolha de uma conexão. O **x** da barra esconde o widget (estado da aba, `sessionStorage`) até a pessoa iniciar uma conversa ou receber uma mensagem nova. Listas com rolagem própria são `relative` (textos `sr-only` absolutos não podem esticar a página).
+- **Movimento:** curva `ease-out-soft` e animações do tema (`globals.css`): `fade-in` (entrada, em cascata com `animation-delay`), `pop-in`, `tooltip-in`, `grow-x` (faixas e barras crescem da esquerda, com `origin-left`), `slide-from-right`/`slide-from-left` (troca de mês ou página, no sentido da navegação), `float` (ilustrações) e `pulse-ring` (aviso que pede atenção, duas ondas e para). Hover: cartões sobem 2–4 px com sombra; ícones giram/crescem levemente. Animação de entrada que usa `transform` vai com `[animation-fill-mode:backwards]` quando o elemento também se move no hover. Tudo some com `prefers-reduced-motion`.
 - **Acessibilidade:** link "Pular para o conteúdo", foco visível, `aria-current` na navegação, `prefers-reduced-motion` respeitado, estado nunca comunicado só por cor.
 
 ## Linguagem

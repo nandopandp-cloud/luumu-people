@@ -238,14 +238,19 @@ export function VacationHistory({ periods, requests, today, currentStart, initia
               </Th>
             </tr>
           </THead>
-          <tbody>
-            {visible.map((r) => {
+          <tbody key={`${period}|${status}`}>
+            {visible.map((r, index) => {
               const s = HISTORY_STATUS[r.status];
               const Icon = s.icon;
               return (
-                <Tr key={r.key}>
-                  <Td className="max-md:hidden">
-                    <span aria-hidden className={cn("flex size-11 items-center justify-center rounded-full", s.iconTone)}>
+                <Tr
+                  key={r.key}
+                  onClick={() => setOpen(r)}
+                  className="group cursor-pointer animate-fade-in transition-colors duration-200 [animation-fill-mode:backwards] hover:bg-purple-50/50 [&>td:first-child]:rounded-l-xl [&>td:last-child]:rounded-r-xl"
+                  style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }}
+                >
+                  <Td className="max-md:hidden md:pl-2!">
+                    <span aria-hidden className={cn("flex size-11 items-center justify-center rounded-full transition-transform duration-300 ease-out-soft group-hover:scale-110 group-hover:-rotate-6", s.iconTone)}>
                       <Icon className="size-5" />
                     </span>
                   </Td>
@@ -273,10 +278,10 @@ export function VacationHistory({ periods, requests, today, currentStart, initia
                       "—"
                     )}
                   </Td>
-                  <Td data-label="Ações" className="text-right">
+                  <Td data-label="Ações" className="text-right md:pr-2!" onClick={(event) => event.stopPropagation()}>
                     <Menu>
                       <MenuTrigger asChild>
-                        <IconButton label={`Opções de ${r.entry ? `férias de ${range(r.entry.startDate, r.entry.endDate)}` : `período ${range(r.period.start, r.period.end)}`}`} variant="plain" size="sm" className="text-neutral-700">
+                        <IconButton label={`Opções de ${r.entry ? `férias de ${range(r.entry.startDate, r.entry.endDate)}` : `período ${range(r.period.start, r.period.end)}`}`} variant="plain" size="sm" className="text-neutral-700 transition-colors group-hover:bg-white group-hover:text-purple-600">
                           <MoreVertical />
                         </IconButton>
                       </MenuTrigger>
@@ -298,10 +303,10 @@ export function VacationHistory({ periods, requests, today, currentStart, initia
         <Info aria-hidden className="size-6 shrink-0 text-purple-600" />
         <div className="min-w-0 flex-1">
           <p className="text-body-sm font-bold text-purple-700">Dica</p>
-          <p className="text-body-sm text-neutral-700">O histórico mostra seus períodos aquisitivos e como as férias foram usadas. Para ver saldo, prazos, quem aprovou e os comentários, abra o menu ⋮ de cada linha.</p>
+          <p className="text-body-sm text-neutral-700">O histórico mostra seus períodos aquisitivos e como as férias foram usadas. Para ver saldo, prazos, quem aprovou e os comentários, clique na linha ou abra o menu ⋮.</p>
         </div>
-        <Button variant="ghost" disabled={rows.length === 0} onClick={() => downloadCsv(visible)}>
-          <Download aria-hidden /> Exportar histórico
+        <Button variant="ghost" className="group" disabled={rows.length === 0} onClick={() => downloadCsv(visible)}>
+          <Download aria-hidden className="transition-transform duration-200 group-hover:translate-y-0.5" /> Exportar histórico
         </Button>
       </div>
       {open ? <RowDetails row={open} onClose={() => setOpen(null)} /> : null}

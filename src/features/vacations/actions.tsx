@@ -165,8 +165,8 @@ export function RequestVacationButton({ period, entries, today, managerName, siz
         </>
       }
       trigger={
-        <Button size={size}>
-          <Plus aria-hidden /> Solicitar férias
+        <Button size={size} className="group hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0">
+          <Plus aria-hidden className="transition-transform duration-300 ease-out-soft group-hover:rotate-90" /> Solicitar férias
         </Button>
       }
     >
@@ -409,8 +409,8 @@ export function RequestUnavailableButton({ reason, size }: { reason: string; siz
       title="Ainda não dá para pedir férias"
       description={reason}
       trigger={
-        <Button size={size}>
-          <Plus aria-hidden /> Solicitar férias
+        <Button size={size} className="group hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0">
+          <Plus aria-hidden className="transition-transform duration-300 ease-out-soft group-hover:rotate-90" /> Solicitar férias
         </Button>
       }
     >
