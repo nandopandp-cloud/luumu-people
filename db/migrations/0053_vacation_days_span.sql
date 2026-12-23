@@ -1,0 +1,2 @@
+ALTER TABLE "vacation_requests" DROP CONSTRAINT "vacation_requests_days_range";--> statement-breakpoint
+ALTER TABLE "vacation_requests" ADD CONSTRAINT "vacation_requests_days_range" CHECK ("vacation_requests"."days" between 1 and 120);

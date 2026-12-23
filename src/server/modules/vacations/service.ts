@@ -7,9 +7,9 @@ import {
   approvalProgress,
   eligibleFrom,
   endDateOf,
-  exceedsDeadline,
   overallStatus,
   periodToDebit,
+  requestPool,
   todayInBrazil,
   validateVacation,
   vacationTier,
@@ -268,14 +268,13 @@ export type VacationRequestView = Omit<EntryRow, "userId" | "decidedById"> & {
 };
 
 function toView(entry: EntryRow, periods: AcquisitionPeriod[], today: string, actor: AuthenticatedActor, reports: Set<string>, info: ApprovalInfo = NO_APPROVAL): VacationRequestView {
-  const period = periods.find((p) => p.start === entry.acquisitionStart);
   const rest: Omit<EntryRow, "userId" | "decidedById"> & { userId?: string; decidedById?: string | null } = { ...entry };
   delete rest.userId;
   delete rest.decidedById;
   const pending = entry.status === "pending";
   return {
     ...rest,
-    exceedsDeadline: period ? exceedsDeadline(entry, period) : false,
+    exceedsDeadline: periods.some((p) => p.lateEntryIds.includes(entry.id)),
     canDecide: decidesStep(actor, entry, info),
     canCancel: cancels(actor, entry, info, reports, today),
     steps: info.steps,
@@ -316,6 +315,8 @@ export async function getVacationOverview(actor: AuthenticatedActor, userId: str
       status: overallStatus(periods),
       /** Período que o próximo pedido debita (o mais antigo com saldo). */
       debitPeriod: debit,
+      /** O período que o pedido debita e os seguintes já adquiridos, para onde ele continua. */
+      requestPool: requestPool(periods),
       availableDays: periods.filter((p) => p.status !== "accruing").reduce((sum, p) => sum + p.availableDays, 0),
       nextVacation: approvedAhead[0] ? { startDate: approvedAhead[0].startDate, endDate: approvedAhead[0].endDate, days: approvedAhead[0].days } : null,
       onVacation: approvedAhead.some((e) => e.startDate <= today),
@@ -644,13 +645,14 @@ export async function requestVacation(actor: AuthenticatedActor, input: Vacation
     const today = todayInBrazil();
     const entries = await loadEntries(tx, sql`v.user_id = ${actor.userId}`);
     const periods = acquisitionPeriods(person.hireDate!, today, entries);
-    const period = periodToDebit(periods);
+    const pool = requestPool(periods);
+    const period = pool[0];
     if (!period) {
       const from = eligibleFrom(person.hireDate!);
       throw badRequest(today < from ? `Você poderá pedir férias a partir de ${from.split("-").reverse().join("/")}, quando completar 12 meses de empresa.` : "Você não tem saldo de férias disponível.");
     }
     const active = activeEntries(entries);
-    const problem = validateVacation(input, { period, periodEntries: active.filter((e) => e.acquisitionStart === period.start), personEntries: active, today, mode: "request" });
+    const problem = validateVacation(input, { period, following: pool.slice(1), personEntries: active, today, mode: "request" });
     if (problem) throw badRequest(problem);
     const auto = vacationTier(person.position) === "executive";
     const row = await insertEntry(tx, {
@@ -694,7 +696,7 @@ export async function recordVacation(actor: AuthenticatedActor, input: VacationR
     const period = input.acquisitionStart ? periods.find((p) => p.start === input.acquisitionStart) : periodToDebit(periods);
     if (!period) throw badRequest(input.acquisitionStart ? "Período aquisitivo não encontrado para esta pessoa." : "Esta pessoa não tem saldo de férias disponível.");
     const active = activeEntries(entries);
-    const problem = validateVacation(input, { period, periodEntries: active.filter((e) => e.acquisitionStart === period.start), personEntries: active, today, mode: "record" });
+    const problem = validateVacation(input, { period, personEntries: active, today, mode: "record" });
     if (problem) throw badRequest(problem);
     const row = await insertEntry(tx, {
       tenantId: actor.tenantId,

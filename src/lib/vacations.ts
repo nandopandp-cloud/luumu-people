@@ -9,6 +9,10 @@
  *  - Período CONCESSIVO: os 12 meses seguintes, em que as férias precisam ser
  *    tiradas. Depois disso o saldo está VENCIDO (a empresa paga em dobro).
  *  - Até 3 partes por período: uma com 14 dias ou mais, as outras com 5 ou mais.
+ *  - Um pedido debita o período mais antigo com saldo e, se passar dele, CONTINUA no
+ *    período seguinte (já adquirido), sem intervalo: ex.: 10 dias que sobraram de um
+ *    período vencido + 30 do seguinte num pedido só, de 40 dias. Cada pedaço conta como
+ *    uma parte do período dele (`splitDraft`).
  *  - Abono pecuniário: vender até 1/3 (10 dias), numa única parte.
  *  - Início vedado nos 2 dias que antecedem o repouso semanal (sexta e sábado) e
  *    no próprio domingo: o pedido começa de segunda a quinta.
@@ -24,6 +28,8 @@ export const VACATION_RULES = {
   expiringWindowDays: 60,
   /** Antecedência mínima de um pedido (aviso de férias, CLT art. 135). */
   minAdvanceDays: 30,
+  /** Teto de um pedido que atravessa períodos (saldo de vários períodos juntos). */
+  maxRequestDays: 120,
 } as const;
 
 export type VacationEntryStatus = "pending" | "approved" | "rejected" | "cancelled";
@@ -66,8 +72,14 @@ export type AcquisitionPeriod = {
   latestStart: string | null;
   /** Dias até o fim do período concessivo (negativo = vencido). */
   daysToDeadline: number;
-  /** Partes pendentes ou aprovadas. */
+  /** Partes pendentes ou aprovadas (um pedido que atravessa períodos conta em cada um). */
   parts: number;
+  /** Dias de cada parte pendente ou aprovada neste período (o pedaço que cabe nele). */
+  partDays: number[];
+  /** Partes com abono neste período (o abono é numa única parte). */
+  abonoParts: number;
+  /** Partes cujo pedaço neste período termina depois do prazo (pagamento em dobro). */
+  lateEntryIds: string[];
   status: PeriodStatus;
 };
 
@@ -122,16 +134,52 @@ export function eligibleFrom(hireDate: string): string {
 
 const isActive = (e: VacationEntry) => e.status === "pending" || e.status === "approved";
 
-function buildPeriod(hireDate: string, index: number, today: string, entries: VacationEntry[]): AcquisitionPeriod {
+/** Pedaço de uma parte de férias que cai num período (início, dias e abono). */
+type Slice = { entry: VacationEntry; startDate: string; days: number; abono: number };
+
+/**
+ * Distribui as partes pendentes e aprovadas entre os períodos: cada parte enche o período
+ * que debita (abono primeiro) e o que passar segue, sem intervalo de datas, para o
+ * período seguinte. O último período recebe o que sobrar (nunca se perde dia).
+ */
+function allocate(starts: string[], entries: VacationEntry[]): Map<string, Slice[]> {
+  const capacity = new Map<string, number>(starts.map((start) => [start, VACATION_RULES.entitlementDays]));
+  const result = new Map<string, Slice[]>(starts.map((start) => [start, []]));
+  const active = entries.filter(isActive).sort((a, b) => a.acquisitionStart.localeCompare(b.acquisitionStart) || a.startDate.localeCompare(b.startDate));
+  for (const entry of active) {
+    let index = starts.indexOf(entry.acquisitionStart);
+    if (index < 0) continue;
+    let days = entry.days;
+    let abono = entry.abonoDays;
+    let cursor = entry.startDate;
+    while (days + abono > 0) {
+      const start = starts[index]!;
+      const last = index === starts.length - 1;
+      const room = capacity.get(start)!;
+      const takeAbono = last ? abono : Math.min(abono, room);
+      const takeDays = last ? days : Math.min(days, room - takeAbono);
+      if (takeDays + takeAbono > 0) {
+        result.get(start)!.push({ entry, startDate: cursor, days: takeDays, abono: takeAbono });
+        capacity.set(start, room - takeDays - takeAbono);
+      }
+      days -= takeDays;
+      abono -= takeAbono;
+      cursor = addDays(cursor, takeDays);
+      index += 1;
+    }
+  }
+  return result;
+}
+
+function buildPeriod(hireDate: string, index: number, today: string, slices: Slice[]): AcquisitionPeriod {
   const start = addYears(hireDate, index);
   const acquiredOn = addYears(hireDate, index + 1);
   const concessionEnd = addDays(addYears(hireDate, index + 2), -1);
-  const mine = entries.filter((e) => e.acquisitionStart === start && isActive(e));
-  const approved = mine.filter((e) => e.status === "approved");
-  const takenDays = approved.filter((e) => e.startDate <= today).reduce((sum, e) => sum + e.days, 0);
-  const scheduledDays = approved.filter((e) => e.startDate > today).reduce((sum, e) => sum + e.days, 0);
-  const abonoDays = approved.reduce((sum, e) => sum + e.abonoDays, 0);
-  const pendingDays = mine.filter((e) => e.status === "pending").reduce((sum, e) => sum + e.days + e.abonoDays, 0);
+  const approved = slices.filter((x) => x.entry.status === "approved");
+  const takenDays = approved.filter((x) => x.startDate <= today).reduce((sum, x) => sum + x.days, 0);
+  const scheduledDays = approved.filter((x) => x.startDate > today).reduce((sum, x) => sum + x.days, 0);
+  const abonoDays = approved.reduce((sum, x) => sum + x.abono, 0);
+  const pendingDays = slices.filter((x) => x.entry.status === "pending").reduce((sum, x) => sum + x.days + x.abono, 0);
   const entitledDays = VACATION_RULES.entitlementDays;
   const remainingDays = Math.max(0, entitledDays - takenDays - scheduledDays - abonoDays);
   const availableDays = Math.max(0, remainingDays - pendingDays);
@@ -139,7 +187,7 @@ function buildPeriod(hireDate: string, index: number, today: string, entries: Va
 
   let status: PeriodStatus;
   if (today < acquiredOn) status = "accruing";
-  else if (remainingDays === 0) status = approved.some((e) => e.endDate >= today) ? "scheduled" : "completed";
+  else if (remainingDays === 0) status = approved.some((x) => x.entry.endDate >= today) ? "scheduled" : "completed";
   else if (today > concessionEnd) status = "expired";
   else if (latestStart && daysBetween(today, latestStart) <= VACATION_RULES.expiringWindowDays) status = "expiring";
   else status = "available";
@@ -158,7 +206,10 @@ function buildPeriod(hireDate: string, index: number, today: string, entries: Va
     availableDays,
     latestStart,
     daysToDeadline: daysBetween(today, concessionEnd),
-    parts: mine.length,
+    parts: slices.length,
+    partDays: slices.map((x) => x.days),
+    abonoParts: slices.filter((x) => x.abono > 0).length,
+    lateEntryIds: slices.filter((x) => x.days > 0 && endDateOf(x.startDate, x.days) > concessionEnd).map((x) => x.entry.id),
     status,
   };
 }
@@ -169,9 +220,37 @@ function buildPeriod(hireDate: string, index: number, today: string, entries: Va
  * aparecem como vencidos até a gestão lançar as férias já tiradas.
  */
 export function acquisitionPeriods(hireDate: string, today: string, entries: VacationEntry[]): AcquisitionPeriod[] {
-  const periods: AcquisitionPeriod[] = [];
-  for (let index = 0; addYears(hireDate, index) <= today; index++) periods.push(buildPeriod(hireDate, index, today, entries));
-  return periods;
+  const starts: string[] = [];
+  for (let index = 0; addYears(hireDate, index) <= today; index++) starts.push(addYears(hireDate, index));
+  const slices = allocate(starts, entries);
+  return starts.map((start, index) => buildPeriod(hireDate, index, today, slices.get(start) ?? []));
+}
+
+/**
+ * Períodos que um pedido novo pode debitar, em ordem: o mais antigo com saldo e os
+ * seguintes já adquiridos com saldo (o pedido que passa do primeiro continua neles).
+ */
+export function requestPool(periods: AcquisitionPeriod[]): AcquisitionPeriod[] {
+  const first = periodToDebit(periods);
+  if (!first) return [];
+  return periods.filter((p) => p.start >= first.start && p.status !== "accruing" && p.availableDays > 0);
+}
+
+/** Como um rascunho se divide entre os períodos (abono no primeiro), em datas contínuas. */
+export function splitDraft(draft: VacationDraft, pool: AcquisitionPeriod[]): { period: AcquisitionPeriod; startDate: string; days: number; abono: number }[] {
+  const out: { period: AcquisitionPeriod; startDate: string; days: number; abono: number }[] = [];
+  let days = draft.days;
+  let cursor = draft.startDate;
+  for (const [index, period] of pool.entries()) {
+    const abono = index === 0 ? draft.abonoDays : 0;
+    const last = index === pool.length - 1;
+    const take = last ? days : Math.max(0, Math.min(days, period.availableDays - abono));
+    if (take > 0 || abono > 0) out.push({ period, startDate: cursor, days: take, abono });
+    days -= take;
+    cursor = addDays(cursor, take);
+    if (days <= 0) break;
+  }
+  return out;
 }
 
 /** Período que um novo pedido debita: o mais antigo já adquirido com saldo (vencidos primeiro). */
@@ -192,16 +271,20 @@ export function overallStatus(periods: AcquisitionPeriod[]): PeriodStatus | null
 export type VacationDraft = { startDate: string; days: number; abonoDays: number };
 
 export type ValidationContext = {
+  /** Período que o rascunho debita primeiro. */
   period: AcquisitionPeriod;
-  /** Partes pendentes ou aprovadas do MESMO período (sem a que está sendo validada). */
-  periodEntries: VacationEntry[];
+  /**
+   * Pedido: períodos seguintes já adquiridos com saldo, para onde o pedido continua se
+   * passar do primeiro (`requestPool` sem o primeiro). Lançamento: não usa.
+   */
+  following?: AcquisitionPeriod[];
   /** Todas as partes pendentes ou aprovadas da pessoa (para sobreposição). */
   personEntries: VacationEntry[];
   today: string;
   /**
    * `request`: pedido da própria pessoa — vale tudo (CLT e antecedência).
    * `record`: lançamento do G&G (histórico ou férias acertadas fora da plataforma)
-   * — só datas, saldo e sobreposição.
+   * — só datas, saldo e sobreposição, num período só.
    */
   mode: "request" | "record";
 };
@@ -209,21 +292,30 @@ export type ValidationContext = {
 const WEEKDAY_NAMES = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 const br = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
+/** Períodos que o rascunho pode debitar: o primeiro e, no pedido, os seguintes. */
+const poolOf = (ctx: ValidationContext) => (ctx.mode === "request" ? [ctx.period, ...(ctx.following ?? [])] : [ctx.period]);
+
 /** Primeiro problema do rascunho, em linguagem humana; `null` se estiver tudo certo. */
 export function validateVacation(draft: VacationDraft, ctx: ValidationContext): string | null {
   const { period, today } = ctx;
   const R = VACATION_RULES;
   const strict = ctx.mode === "request";
-  if (!Number.isInteger(draft.days) || draft.days < 1 || draft.days > R.entitlementDays) return `Escolha de 1 a ${R.entitlementDays} dias.`;
+  const pool = poolOf(ctx);
+  const capacity = pool.reduce((sum, p) => sum + p.availableDays, 0);
+  const maxDays = strict ? Math.min(R.maxRequestDays, Math.max(1, capacity)) : R.entitlementDays;
+  if (!Number.isInteger(draft.days) || draft.days < 1 || draft.days > maxDays) {
+    return draft.days > maxDays && capacity > 0 ? `O saldo disponível é de ${capacity} dias (incluindo o abono).` : `Escolha de 1 a ${maxDays} dias.`;
+  }
   if (!Number.isInteger(draft.abonoDays) || draft.abonoDays < 0 || draft.abonoDays > R.maxAbonoDays) return `O abono vai de 0 a ${R.maxAbonoDays} dias.`;
   const endDate = endDateOf(draft.startDate, draft.days);
 
   if (strict && today < period.acquiredOn) return `Você poderá pedir férias a partir de ${br(period.acquiredOn)}, quando completar o período aquisitivo.`;
   if (draft.startDate < period.start) return "As férias não podem começar antes do período aquisitivo.";
   const total = draft.days + draft.abonoDays;
-  if (total > period.availableDays) {
-    return period.availableDays === 0 ? "Não há saldo disponível neste período." : `O saldo disponível é de ${period.availableDays} dias (incluindo o abono).`;
+  if (total > capacity) {
+    return capacity === 0 ? "Não há saldo disponível neste período." : `O saldo disponível é de ${capacity} dias (incluindo o abono).`;
   }
+  if (draft.abonoDays > period.availableDays) return `O abono precisa caber no período de ${br(period.start)} a ${br(period.end)} (${period.availableDays} dias).`;
   const clash = ctx.personEntries.find((e) => rangesOverlap(e, { startDate: draft.startDate, endDate }));
   if (clash) return `Estas datas se sobrepõem a férias de ${br(clash.startDate)} a ${br(clash.endDate)}.`;
 
@@ -234,23 +326,28 @@ export function validateVacation(draft: VacationDraft, ctx: ValidationContext): 
   const day = weekday(draft.startDate);
   if (day === 0 || day === 5 || day === 6) return `As férias não podem começar em ${WEEKDAY_NAMES[day]}: escolha de segunda a quinta-feira.`;
 
-  const parts = [...ctx.periodEntries.map((e) => e.days), draft.days];
-  if (parts.length > R.maxParts) return `As férias de um período podem ser divididas em no máximo ${R.maxParts} partes.`;
-  if (draft.days < R.partMinDays) return `Cada parte precisa ter pelo menos ${R.partMinDays} dias.`;
-  const abonoSoFar = ctx.periodEntries.reduce((sum, e) => sum + e.abonoDays, 0);
-  if (draft.abonoDays > 0 && abonoSoFar > 0) return "O abono pecuniário já foi pedido neste período.";
-
-  const left = period.availableDays - total;
-  const hasMain = parts.some((d) => d >= R.mainPartMinDays);
-  if (left > 0 && parts.length === R.maxParts) return `Esta é a última parte possível: use os ${period.availableDays - draft.abonoDays} dias restantes.`;
-  if (left > 0 && left < R.partMinDays) return `Sobrariam ${left} dias, menos que o mínimo de ${R.partMinDays} por parte. Ajuste a quantidade.`;
-  if (!hasMain && left < R.mainPartMinDays) return `Uma das partes precisa ter pelo menos ${R.mainPartMinDays} dias.`;
+  // Regras de partes, em cada período que o pedido toca.
+  const slices = splitDraft(draft, pool);
+  const many = slices.length > 1;
+  for (const slice of slices) {
+    const p = slice.period;
+    const where = many ? ` no período de ${br(p.start)} a ${br(p.end)}` : "";
+    const parts = [...p.partDays, slice.days];
+    if (parts.length > R.maxParts) return `As férias de um período podem ser divididas em no máximo ${R.maxParts} partes${where}.`;
+    if (slice.days < R.partMinDays) return many ? `Ficariam só ${slice.days} dias${where}: cada parte precisa ter pelo menos ${R.partMinDays}. Ajuste a quantidade.` : `Cada parte precisa ter pelo menos ${R.partMinDays} dias.`;
+    if (slice.abono > 0 && p.abonoParts > 0) return "O abono pecuniário já foi pedido neste período.";
+    const left = p.availableDays - slice.days - slice.abono;
+    const hasMain = parts.some((d) => d >= R.mainPartMinDays);
+    if (left > 0 && parts.length === R.maxParts) return `Esta é a última parte possível${where}: use os ${p.availableDays - slice.abono} dias restantes.`;
+    if (left > 0 && left < R.partMinDays) return `Sobrariam ${left} dias${where}, menos que o mínimo de ${R.partMinDays} por parte. Ajuste a quantidade.`;
+    if (!hasMain && left < R.mainPartMinDays) return `Uma das partes precisa ter pelo menos ${R.mainPartMinDays} dias${where}.`;
+  }
   return null;
 }
 
-/** Avisos (não bloqueiam): o pedido termina depois do prazo do período. */
-export function exceedsDeadline(draft: VacationDraft, period: AcquisitionPeriod): boolean {
-  return endDateOf(draft.startDate, draft.days) > period.concessionEnd;
+/** Avisos (não bloqueiam): algum pedaço do pedido termina depois do prazo do período dele. */
+export function exceedsDeadline(draft: VacationDraft, period: AcquisitionPeriod, following: AcquisitionPeriod[] = []): boolean {
+  return splitDraft(draft, [period, ...following]).some((x) => x.days > 0 && endDateOf(x.startDate, x.days) > x.period.concessionEnd);
 }
 
 /* ------------------------------------------------------------- aprovação */

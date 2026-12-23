@@ -372,6 +372,13 @@
       "when": 1798059901254,
       "tag": "0052_vacation_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798060728908,
+      "tag": "0053_vacation_days_span",
+      "breakpoints": true
     }
   ]
 }

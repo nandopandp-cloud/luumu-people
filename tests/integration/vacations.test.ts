@@ -348,6 +348,27 @@ describe("controle de férias", () => {
     await setNotificationPreferences(await actorOf("simone"), []);
   });
 
+  it("um pedido atravessa períodos: o saldo do mais antigo e o do seguinte num pedido só", async () => {
+    // Admissão um ano antes: um período vencido sem lançamento (30 dias) + o atual (30).
+    const { db } = await testDatabase();
+    await db.execute(sql`update employee_profiles set hire_date = hire_date - interval '1 year' where user_id = ${await idOf("gustavo")}`);
+    const before = await getVacationOverview(await actorOf("gustavo"));
+    expect(before.requestPool.map((p) => p.status)).toEqual(["expired", "expiring"]);
+    const [first, second] = before.requestPool as [(typeof before.requestPool)[number], (typeof before.requestPool)[number]];
+    const days = first.availableDays + second.availableDays;
+    expect(days).toBe(60);
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("gustavo"), body: { startDate: monday(addDays(today, 100)), days } });
+    expect(res.status).toBe(201);
+    const after = await getVacationOverview(await actorOf("gustavo"));
+    expect(after.periods.find((p) => p.start === first.start)).toMatchObject({ availableDays: 0, pendingDays: first.availableDays });
+    expect(after.periods.find((p) => p.start === second.start)).toMatchObject({ availableDays: 0, pendingDays: second.availableDays });
+    // Os dias do período vencido caem depois do prazo dele.
+    expect(after.requests.find((r) => r.id === res.json.id)).toMatchObject({ days, status: "pending", acquisitionStart: first.start, exceedsDeadline: true });
+    // Mais que o saldo somado: barrado.
+    const tooMany = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("gustavo"), body: { startDate: monday(addDays(today, 200)), days: 5 } });
+    expect(tooMany.status).toBe(400);
+  });
+
   it("sem gestão cadastrada (e fora da liderança), o G&G decide", async () => {
     const { db } = await testDatabase();
     const marcos = await idOf("marcos");

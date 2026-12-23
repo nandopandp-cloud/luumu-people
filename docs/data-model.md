@@ -608,7 +608,7 @@ erDiagram
     date acquisition_start "período aquisitivo debitado"
     date start_date
     date end_date "start_date + days - 1"
-    smallint days "1 a 30"
+    smallint days "1 a 120 (pode atravessar períodos)"
     smallint abono_days "0 a 10 (dias vendidos)"
     text status "pending | approved | rejected | cancelled"
     text source "request | record"

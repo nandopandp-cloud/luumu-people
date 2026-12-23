@@ -59,7 +59,8 @@ export const vacationRequests = pgTable(
     foreignKey({ name: "vacation_requests_cancelled_by_fk", columns: [t.tenantId, t.cancelledBy], foreignColumns: [users.tenantId, users.id] }),
     index("vacation_requests_user_idx").on(t.tenantId, t.userId, t.startDate),
     index("vacation_requests_status_idx").on(t.tenantId, t.status),
-    check("vacation_requests_days_range", sql`${t.days} between 1 and 30`),
+    // Um pedido pode atravessar períodos (saldo de vários juntos): teto em VACATION_RULES.maxRequestDays.
+    check("vacation_requests_days_range", sql`${t.days} between 1 and 120`),
     check("vacation_requests_abono_range", sql`${t.abonoDays} between 0 and 10`),
     check("vacation_requests_end_date", sql`${t.endDate} = ${t.startDate} + (${t.days} - 1)`),
     check("vacation_requests_after_acquisition", sql`${t.startDate} >= ${t.acquisitionStart}`),

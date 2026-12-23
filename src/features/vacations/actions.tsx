@@ -11,7 +11,7 @@ import { Field, Input, Textarea } from "@/design-system/components/field";
 import { Select } from "@/design-system/components/select";
 import { useToast } from "@/design-system/components/toast";
 import { api, ApiError } from "@/lib/api-client";
-import { addDays, endDateOf, exceedsDeadline, validateVacation, VACATION_RULES, type AcquisitionPeriod, type VacationEntry } from "@/lib/vacations";
+import { addDays, endDateOf, exceedsDeadline, splitDraft, validateVacation, VACATION_RULES, weekday, type AcquisitionPeriod, type VacationEntry } from "@/lib/vacations";
 import { brDate, dateRange, plural, weekdayName } from "./labels";
 
 /** Envia, fecha, atualiza a página e confirma com toast (mesmo fluxo dos demais formulários). */
@@ -52,8 +52,13 @@ function Footer({ pending, onCancel, label, disabled, tone = "primary" }: { pend
 const toInt = (value: string) => (value === "" ? 0 : Math.trunc(Number(value)));
 
 /** Campos comuns: início, dias, abono e mensagem — com a validação ao vivo das mesmas regras do servidor. */
+/** "na segunda-feira", mas "no sábado" e "no domingo". */
+const onDay = (iso: string) => `${weekday(iso) === 0 || weekday(iso) === 6 ? "no" : "na"} ${weekdayName(iso)}`;
+const periodLabel = (p: AcquisitionPeriod) => `${brDate(p.start).slice(6)}–${brDate(p.end).slice(6)}`;
+
 function DraftFields({
   period,
+  following = [],
   entries,
   today,
   mode,
@@ -68,6 +73,8 @@ function DraftFields({
   noteLabel,
 }: {
   period: AcquisitionPeriod;
+  /** Pedido: períodos seguintes para onde o pedido continua se passar do primeiro. */
+  following?: AcquisitionPeriod[];
   entries: VacationEntry[];
   today: string;
   mode: "request" | "record";
@@ -82,12 +89,17 @@ function DraftFields({
   noteLabel: string;
 }) {
   const draft = startDate ? { startDate, days: toInt(days), abonoDays: abono } : null;
-  const problem = draft
-    ? validateVacation(draft, { period, periodEntries: entries.filter((e) => e.acquisitionStart === period.start), personEntries: entries, today, mode })
-    : null;
+  const next = mode === "request" ? following : [];
+  const pool = [period, ...next];
+  const capacity = pool.reduce((sum, p) => sum + p.availableDays, 0);
+  const problem = draft ? validateVacation(draft, { period, following: next, personEntries: entries, today, mode }) : null;
   const end = draft && draft.days > 0 ? endDateOf(draft.startDate, draft.days) : null;
-  const abonoUsed = entries.some((e) => e.acquisitionStart === period.start && e.abonoDays > 0);
-  const maxAbono = abonoUsed ? 0 : Math.min(VACATION_RULES.maxAbonoDays, Math.max(0, period.availableDays - Math.max(1, toInt(days))));
+  const slices = draft && !problem ? splitDraft(draft, pool) : [];
+  const abonoUsed = period.abonoParts > 0;
+  const maxAbono = abonoUsed ? 0 : Math.max(0, Math.min(VACATION_RULES.maxAbonoDays, period.availableDays, capacity - Math.max(1, toInt(days))));
+  const balanceHint = next.length
+    ? `Saldo: ${plural(capacity, "dia", "dias")} (${pool.map((p) => `${p.availableDays} de ${periodLabel(p)}`).join(" + ")}).`
+    : `Saldo: ${plural(period.availableDays, "dia", "dias")}.`;
   const minStart = mode === "request" ? addDays(today, VACATION_RULES.minAdvanceDays) : period.start;
   return (
     <>
@@ -95,9 +107,9 @@ function DraftFields({
         <Field label="Primeiro dia" hint={mode === "request" ? "De segunda a quinta-feira." : undefined}>
           {({ id, describedBy }) => <DatePicker id={id} aria-describedby={describedBy} value={startDate} onChange={setStartDate} min={minStart} />}
         </Field>
-        <Field label="Dias de descanso" hint={`Saldo: ${plural(period.availableDays, "dia", "dias")}.`}>
+        <Field label="Dias de descanso" hint={balanceHint}>
           {({ id, describedBy }) => (
-            <Input id={id} aria-describedby={describedBy} type="number" inputMode="numeric" min={1} max={period.availableDays} value={days} onChange={(e) => setDays(e.target.value)} required />
+            <Input id={id} aria-describedby={describedBy} type="number" inputMode="numeric" min={1} max={capacity} value={days} onChange={(e) => setDays(e.target.value)} required />
           )}
         </Field>
       </div>
@@ -121,14 +133,19 @@ function DraftFields({
             {draft.abonoDays ? ` + ${plural(draft.abonoDays, "dia vendido", "dias vendidos")}` : ""}
           </p>
           <p className="mt-0.5 text-neutral-600">
-            Retorno na {weekdayName(addDays(end, 1))}, {brDate(addDays(end, 1))}. Saldo depois: {plural(period.availableDays - draft.days - draft.abonoDays, "dia", "dias")}.
+            Retorno {onDay(addDays(end, 1))}, {brDate(addDays(end, 1))}. Saldo depois: {plural(capacity - draft.days - draft.abonoDays, "dia", "dias")}.
           </p>
+          {slices.length > 1 ? (
+            <p className="mt-0.5 text-neutral-600">Debita {slices.map((x) => `${plural(x.days, "dia", "dias")} do período ${periodLabel(x.period)}`).join(" e ")}.</p>
+          ) : null}
         </div>
       ) : null}
       {problem ? <Alert tone="warning" title={problem} /> : null}
-      {draft && !problem && exceedsDeadline(draft, period) ? (
+      {draft && !problem && exceedsDeadline(draft, period, next) ? (
         <Alert tone="warning" title="Estas férias terminam depois do prazo do período">
-          O prazo vai até {brDate(period.concessionEnd)}. Depois disso a empresa paga os dias em dobro.
+          {slices.length > 1
+            ? "Parte dos dias cai depois do prazo do período deles: a empresa paga esses dias em dobro."
+            : `O prazo vai até ${brDate(period.concessionEnd)}. Depois disso a empresa paga os dias em dobro.`}
         </Alert>
       ) : null}
     </>
@@ -149,10 +166,26 @@ function approvalText(path: ApprovalPath) {
 }
 
 /** "Solicitar férias": a própria pessoa, com 12 meses de casa e saldo. Sobe pela gestão até a Gerência ou acima. */
-export function RequestVacationButton({ period, entries, today, approval, size }: { period: AcquisitionPeriod; entries: VacationEntry[]; today: string; approval: ApprovalPath; size?: "md" | "lg" }) {
+export function RequestVacationButton({
+  period,
+  following = [],
+  entries,
+  today,
+  approval,
+  size,
+}: {
+  period: AcquisitionPeriod;
+  /** Períodos seguintes já adquiridos com saldo: o pedido continua neles se passar do primeiro. */
+  following?: AcquisitionPeriod[];
+  entries: VacationEntry[];
+  today: string;
+  approval: ApprovalPath;
+  size?: "md" | "lg";
+}) {
   const [open, setOpen] = useState(false);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [days, setDays] = useState(String(Math.min(period.availableDays, VACATION_RULES.entitlementDays)));
+  const capacity = [period, ...following].reduce((sum, p) => sum + p.availableDays, 0);
   const [abono, setAbono] = useState(0);
   const [note, setNote] = useState("");
   const { error, pending, submit } = useSubmit(() => {
@@ -164,8 +197,8 @@ export function RequestVacationButton({ period, entries, today, approval, size }
   const valid = useMemo(
     () =>
       startDate !== null &&
-      validateVacation({ startDate, days: toInt(days), abonoDays: abono }, { period, periodEntries: entries.filter((e) => e.acquisitionStart === period.start), personEntries: entries, today, mode: "request" }) === null,
-    [startDate, days, abono, period, entries, today],
+      validateVacation({ startDate, days: toInt(days), abonoDays: abono }, { period, following, personEntries: entries, today, mode: "request" }) === null,
+    [startDate, days, abono, period, following, entries, today],
   );
   return (
     <Modal
@@ -174,7 +207,10 @@ export function RequestVacationButton({ period, entries, today, approval, size }
       title="Solicitar férias"
       description={
         <>
-          Debita o período aquisitivo de {dateRange(period.start, period.end)}. {approvalText(approval)}
+          {following.length
+            ? `Debita primeiro o saldo do período de ${dateRange(period.start, period.end)} (${plural(period.availableDays, "dia", "dias")}) e continua no seguinte: até ${plural(capacity, "dia", "dias")} num pedido só.`
+            : `Debita o período aquisitivo de ${dateRange(period.start, period.end)}.`}{" "}
+          {approvalText(approval)}
         </>
       }
       trigger={
@@ -200,6 +236,7 @@ export function RequestVacationButton({ period, entries, today, approval, size }
           entries={entries}
           today={today}
           mode="request"
+          following={following}
           startDate={startDate}
           setStartDate={setStartDate}
           days={days}
@@ -235,7 +272,7 @@ export function RecordVacationButton({ userId, personName, periods, entries, tod
   const valid =
     period !== undefined &&
     startDate !== null &&
-    validateVacation({ startDate, days: toInt(days), abonoDays: abono }, { period, periodEntries: entries.filter((e) => e.acquisitionStart === period.start), personEntries: entries, today, mode: "record" }) === null;
+    validateVacation({ startDate, days: toInt(days), abonoDays: abono }, { period, personEntries: entries, today, mode: "record" }) === null;
   return (
     <Modal
       open={open}

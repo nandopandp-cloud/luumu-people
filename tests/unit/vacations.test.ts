@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acquisitionPeriods, addYears, approvalChain, approvalProgress, eligibleFrom, overallStatus, periodToDebit, vacationTier, validateVacation, weekday, type VacationEntry } from "@/lib/vacations";
+import { acquisitionPeriods, addYears, approvalChain, approvalProgress, eligibleFrom, exceedsDeadline, overallStatus, periodToDebit, requestPool, splitDraft, vacationTier, validateVacation, weekday, type VacationEntry } from "@/lib/vacations";
 
 const entry = (over: Partial<VacationEntry> & Pick<VacationEntry, "acquisitionStart" | "startDate" | "days">): VacationEntry => {
   const end = new Date(Date.parse(`${over.startDate}T00:00:00Z`) + (over.days - 1) * 86_400_000).toISOString().slice(0, 10);
@@ -139,5 +139,52 @@ describe("aprovação de férias", () => {
     expect(approvalProgress([], [])).toEqual({ next: null, afterNext: null, final: true });
     // A hierarquia mudou: a nova coordenação aprova de novo.
     expect(approvalProgress([{ id: "c2" }, { id: "x" }], ["c"]).next).toEqual({ id: "c2" });
+  });
+});
+
+describe("pedido que atravessa períodos", () => {
+  // Admissão 02/06/2022, hoje 23/12/2026: 2022 e 2023 gozados, 2024 com 10 dias (vencido), 2025 com 30.
+  const today = "2026-12-23";
+  const history: VacationEntry[] = [
+    entry({ id: "a", acquisitionStart: "2022-06-02", startDate: "2023-07-03", days: 30, status: "approved" }),
+    entry({ id: "b", acquisitionStart: "2023-06-02", startDate: "2024-07-01", days: 30, status: "approved" }),
+    entry({ id: "c", acquisitionStart: "2024-06-02", startDate: "2025-07-07", days: 20, status: "approved" }),
+  ];
+  const periods = acquisitionPeriods("2022-06-02", today, history);
+  const pool = requestPool(periods);
+  const ctx = { period: pool[0]!, following: pool.slice(1), personEntries: history, today, mode: "request" as const };
+
+  it("o saldo do pedido soma o período mais antigo e os seguintes já adquiridos", () => {
+    expect(pool.map((p) => [p.start, p.status, p.availableDays])).toEqual([
+      ["2024-06-02", "expired", 10],
+      ["2025-06-02", "available", 30],
+    ]);
+  });
+
+  it("aceita os 40 dias num pedido só e divide 10 + 30 entre os períodos", () => {
+    const draft = { startDate: "2027-02-01", days: 40, abonoDays: 0 };
+    expect(validateVacation(draft, ctx)).toBeNull();
+    expect(splitDraft(draft, pool).map((x) => [x.period.start, x.startDate, x.days])).toEqual([
+      ["2024-06-02", "2027-02-01", 10],
+      ["2025-06-02", "2027-02-11", 30],
+    ]);
+    // Os 10 dias do período vencido caem depois do prazo dele (pagos em dobro).
+    expect(exceedsDeadline(draft, pool[0]!, pool.slice(1))).toBe(true);
+  });
+
+  it("depois do pedido, cada período conta o pedaço dele", () => {
+    const after = acquisitionPeriods("2022-06-02", today, [...history, entry({ id: "x", acquisitionStart: "2024-06-02", startDate: "2027-02-01", days: 40, status: "pending" })]);
+    const [p2024, p2025] = [after.find((p) => p.start === "2024-06-02")!, after.find((p) => p.start === "2025-06-02")!];
+    expect([p2024.pendingDays, p2024.availableDays, p2024.partDays]).toEqual([10, 0, [20, 10]]);
+    expect([p2025.pendingDays, p2025.availableDays, p2025.partDays]).toEqual([30, 0, [30]]);
+    expect(p2024.lateEntryIds).toEqual(["x"]);
+    expect(p2025.lateEntryIds).toEqual([]);
+  });
+
+  it("barra mais que o saldo e um pedaço menor que 5 dias no período seguinte", () => {
+    expect(validateVacation({ startDate: "2027-02-01", days: 45, abonoDays: 0 }, ctx)).toMatch(/saldo disponível é de 40 dias/);
+    expect(validateVacation({ startDate: "2027-02-01", days: 13, abonoDays: 0 }, ctx)).toMatch(/Ficariam só 3 dias no período de 02\/06\/2025/);
+    // Só os 10 do período mais antigo: continua valendo.
+    expect(validateVacation({ startDate: "2027-02-01", days: 10, abonoDays: 0 }, ctx)).toBeNull();
   });
 });

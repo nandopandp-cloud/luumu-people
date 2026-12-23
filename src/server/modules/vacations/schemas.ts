@@ -7,7 +7,7 @@ const note = z.string().trim().max(VACATION_NOTE_MAX, `Use no máximo ${VACATION
 
 const draft = {
   startDate: isoDate,
-  days: z.number().int().min(1).max(VACATION_RULES.entitlementDays),
+  days: z.number().int().min(1).max(VACATION_RULES.maxRequestDays),
   abonoDays: z.number().int().min(0).max(VACATION_RULES.maxAbonoDays).default(0),
   note,
 };
