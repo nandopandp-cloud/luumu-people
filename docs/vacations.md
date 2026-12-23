@@ -15,7 +15,7 @@ Código: regras em `src/lib/vacations.ts` (funções puras, usadas no servidor e
 | Pedido que atravessa períodos | um pedido debita o período **mais antigo com saldo** e, se passar dele, **continua** nos seguintes já adquiridos, em datas contínuas (ex.: 10 dias que sobraram de um período vencido + 30 do seguinte = um pedido de 40 dias, uma aprovação). Cada pedaço conta como uma parte do período dele e segue as regras de fracionamento; o abono fica no primeiro. Teto de 120 dias por pedido. Decisão de produto (dez/2026) |
 | Abono pecuniário | vender até **10 dias** (1/3) por período, numa única parte |
 | Início | de **segunda a quinta-feira** (vedado nos dois dias antes do repouso semanal e no domingo) |
-| Antecedência | pedido com pelo menos **30 dias** antes do início |
+| Antecedência | pedido com pelo menos **10 dias** antes do primeiro dia de gozo (decisão da empresa, dez/2026; antes eram 30) |
 | Contratos | **todos** (CLT, PJ, estágio, aprendiz, temporário), com as mesmas regras — decisão de produto (dez/2026): o PJ recebe férias como o CLT. Basta a data de admissão |
 
 Simplificações conscientes: não há calendário de feriados (a regra dos dois dias antes de feriado não é checada), o direito é sempre de 30 dias (redução por faltas, art. 130, não é calculada) e o prazo do abono (pedir até 15 dias antes do fim do período aquisitivo) não é checado.

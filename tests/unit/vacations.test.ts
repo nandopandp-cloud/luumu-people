@@ -75,8 +75,9 @@ describe("férias — validação do pedido", () => {
     expect(validateVacation({ startDate: monday, days: 20, abonoDays: 10 }, ctx)).toBeNull();
   });
 
-  it("exige 30 dias de antecedência e início de segunda a quinta", () => {
-    expect(validateVacation({ startDate: "2026-01-12", days: 30, abonoDays: 0 }, ctx)).toMatch(/antecedência/);
+  it("exige 10 dias de antecedência e início de segunda a quinta", () => {
+    expect(validateVacation({ startDate: "2026-01-12", days: 30, abonoDays: 0 }, ctx)).toMatch(/pelo menos 10 dias de antecedência/);
+    expect(validateVacation({ startDate: "2026-01-15", days: 30, abonoDays: 0 }, ctx)).toBeNull();
     expect(validateVacation({ startDate: "2026-03-06", days: 30, abonoDays: 0 }, ctx)).toMatch(/sexta-feira/);
     expect(validateVacation({ startDate: "2026-03-08", days: 30, abonoDays: 0 }, ctx)).toMatch(/domingo/);
   });

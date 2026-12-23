@@ -26,8 +26,8 @@ export const VACATION_RULES = {
   maxAbonoDays: 10,
   /** "A vencer": o último dia possível para começar o saldo está a até 60 dias. */
   expiringWindowDays: 60,
-  /** Antecedência mínima de um pedido (aviso de férias, CLT art. 135). */
-  minAdvanceDays: 30,
+  /** Antecedência mínima de um pedido: decisão da empresa (dez/2026), 10 dias antes do 1º dia de gozo. */
+  minAdvanceDays: 10,
   /** Teto de um pedido que atravessa períodos (saldo de vários períodos juntos). */
   maxRequestDays: 120,
 } as const;
