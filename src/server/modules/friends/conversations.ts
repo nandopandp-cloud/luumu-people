@@ -26,6 +26,14 @@ import { colleagues, directKeyOf, displayName, moodsOf, ONLINE_WINDOW, onlineSql
  * adiciona e remove pessoas.
  */
 
+/**
+ * "Ver como" (docs/view-as.md): as conversas nunca entram na visão de outra pessoa. A RLS
+ * também esconde tudo com app.view_as ligado; aqui a recusa é explícita e com mensagem clara.
+ */
+function hiddenInViewAs(actor: AuthenticatedActor) {
+  if (actor.viewAs) throw forbidden("As conversas ficam fora do modo ver como.");
+}
+
 const TYPING_WINDOW = sql`interval '6 seconds'`;
 /** Atualização periódica: reenvia o que mudou nos últimos segundos (transações concorrentes). */
 const OVERLAP_MS = 30_000;
@@ -78,6 +86,7 @@ const iso = (value: string | Date) => new Date(value).toISOString();
 
 /** Conversas da pessoa, da atividade mais recente para a mais antiga. */
 export async function listConversations(actor: AuthenticatedActor): Promise<ConversationSummary[]> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     const result = await tx.execute(sql`
       select c.id, c.kind, c.title, c.created_by, c.created_at,
@@ -157,6 +166,7 @@ export async function listConversations(actor: AuthenticatedActor): Promise<Conv
 
 /** Detalhes da conversa: participantes ativos, papel da pessoa e se é possível enviar. */
 export async function getConversation(actor: AuthenticatedActor, conversationId: string): Promise<ConversationDetail> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     const me = await membership(tx, actor, conversationId);
     const memberRows = await tx
@@ -217,6 +227,7 @@ async function assertCanSend(tx: Tx, actor: AuthenticatedActor, conversationId: 
  * grupo com colegas. Quem cria entra como administração.
  */
 export async function openConversation(actor: AuthenticatedActor, input: NewConversation): Promise<{ id: string }> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     if (input.kind === "direct") {
       if (input.userId === actor.userId) throw badRequest("Escolha outra pessoa para conversar.");
@@ -253,6 +264,7 @@ async function requireGroupAdmin(tx: Tx, actor: AuthenticatedActor, conversation
 }
 
 export async function renameGroup(actor: AuthenticatedActor, conversationId: string, title: string) {
+  hiddenInViewAs(actor);
   await withTenant(actor, async (tx) => {
     await requireGroupAdmin(tx, actor, conversationId);
     await tx.update(s.conversations).set({ title, updatedAt: new Date() }).where(eq(s.conversations.id, conversationId));
@@ -261,6 +273,7 @@ export async function renameGroup(actor: AuthenticatedActor, conversationId: str
 
 /** Adiciona colegas ao grupo (administração) (quem já saiu volta, sem ver as mensagens anteriores). */
 export async function addMembers(actor: AuthenticatedActor, conversationId: string, userIds: string[]) {
+  hiddenInViewAs(actor);
   await withTenant(actor, async (tx) => {
     await requireGroupAdmin(tx, actor, conversationId);
     const ids = userIds.filter((id) => id !== actor.userId);
@@ -292,6 +305,7 @@ export async function addMembers(actor: AuthenticatedActor, conversationId: stri
  * pessoa). Se a última administração sai, quem está há mais tempo assume.
  */
 export async function removeMember(actor: AuthenticatedActor, conversationId: string, userId: string) {
+  hiddenInViewAs(actor);
   await withTenant(actor, async (tx) => {
     const me = await membership(tx, actor, conversationId);
     if (me.kind !== "group") throw badRequest("Conversas privadas não podem ser deixadas.");
@@ -379,6 +393,7 @@ function toMessage(actor: AuthenticatedActor, r: MessageRow): ChatMessage {
  * outras pessoas leram, quem está digitando e quem está online.
  */
 export async function listMessages(actor: AuthenticatedActor, conversationId: string, query: MessagesQuery): Promise<MessagesPage> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     await membership(tx, actor, conversationId);
     const inConversation = eq(s.chatMessages.conversationId, conversationId);
@@ -427,6 +442,7 @@ export async function listMessages(actor: AuthenticatedActor, conversationId: st
 
 /** Envia uma mensagem (texto e/ou um anexo enviado antes com a finalidade `chat_attachment`). */
 export async function sendMessage(actor: AuthenticatedActor, conversationId: string, input: SendMessage): Promise<ChatMessage> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     const me = await membership(tx, actor, conversationId);
     if (me.kind === "direct") await assertCanSend(tx, actor, conversationId);
@@ -452,6 +468,7 @@ export async function sendMessage(actor: AuthenticatedActor, conversationId: str
 
 /** Corrige o texto de uma mensagem própria (o banco marca como editada). */
 export async function editMessage(actor: AuthenticatedActor, conversationId: string, messageId: string, body: string): Promise<ChatMessage> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     const me = await membership(tx, actor, conversationId);
     if (me.kind === "direct") await assertCanSend(tx, actor, conversationId);
@@ -470,6 +487,7 @@ export async function editMessage(actor: AuthenticatedActor, conversationId: str
 
 /** Curte (ou desfaz a curtida de) uma mensagem que a pessoa vê, em nome próprio. */
 export async function setMessageLike(actor: AuthenticatedActor, conversationId: string, messageId: string, liked: boolean): Promise<ChatMessage> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     await membership(tx, actor, conversationId);
     const [message] = await tx
@@ -489,6 +507,7 @@ export async function setMessageLike(actor: AuthenticatedActor, conversationId: 
 
 /** Apaga uma mensagem própria: o texto e o anexo são descartados (o arquivo deixa de ser entregue). */
 export async function deleteMessage(actor: AuthenticatedActor, conversationId: string, messageId: string) {
+  hiddenInViewAs(actor);
   await withTenant(actor, async (tx) => {
     await membership(tx, actor, conversationId);
     const [message] = await tx
@@ -503,6 +522,7 @@ export async function deleteMessage(actor: AuthenticatedActor, conversationId: s
 
 /** Marca a conversa como lida até agora. */
 export async function markConversationRead(actor: AuthenticatedActor, conversationId: string) {
+  hiddenInViewAs(actor);
   await withTenant(actor, async (tx) => {
     await membership(tx, actor, conversationId);
     await tx
@@ -514,6 +534,7 @@ export async function markConversationRead(actor: AuthenticatedActor, conversati
 
 /** Sinal de "digitando…" (vale por alguns segundos). */
 export async function signalTyping(actor: AuthenticatedActor, conversationId: string) {
+  hiddenInViewAs(actor);
   await withTenant(actor, async (tx) => {
     await membership(tx, actor, conversationId);
     await tx
@@ -527,6 +548,7 @@ const LINK = /https:\/\/[^\s<>"']+/g;
 
 /** Fotos, arquivos e links compartilhados na conversa (os mais recentes primeiro). */
 export async function listSharedMedia(actor: AuthenticatedActor, conversationId: string): Promise<SharedMedia> {
+  hiddenInViewAs(actor);
   return withTenant(actor, async (tx) => {
     await membership(tx, actor, conversationId);
     const files = await tx
@@ -554,6 +576,8 @@ export async function listSharedMedia(actor: AuthenticatedActor, conversationId:
 /** Contadores do menu: "Conversas" (conversas com mensagens não lidas) e "Amigos" (pedidos de conexão recebidos). */
 export async function friendsBadgeCount(actor: AuthenticatedActor): Promise<{ conversations: number; requests: number }> {
   return withTenant(actor, async (tx) => {
+    // "Ver como": as conversas da pessoa vista ficam de fora, inclusive o contador.
+    if (actor.viewAs) return { conversations: 0, requests: await countReceivedRequests(tx, actor) };
     const result = await tx.execute(sql`
       select count(*)::int as n from conversation_members m
       where m.user_id = ${actor.userId} and m.left_at is null
@@ -570,11 +594,13 @@ export async function friendsBadgeCount(actor: AuthenticatedActor): Promise<{ co
 
 /** Sinal de presença ("online agora"); grava no máximo a cada 30 s. */
 export async function touchPresence(actor: AuthenticatedActor) {
+  hiddenInViewAs(actor);
   await withTenant(actor, (tx) => touchPresenceIn(tx, actor));
 }
 
 /** Mesma gravação, dentro de uma transação já aberta (sinal de atividade: presença + uso numa só ida ao banco). */
 export async function touchPresenceIn(tx: Tx, actor: AuthenticatedActor) {
+  hiddenInViewAs(actor);
   await tx
     .insert(s.userPresence)
     .values({ tenantId: actor.tenantId, userId: actor.userId })

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { Card } from "@/design-system/components/card";
+import { EmptyState } from "@/design-system/components/empty-state";
 import { FriendsApp, FriendsSkeleton } from "@/features/friends/friends-app";
 import { requireActor } from "@/server/dal";
 import { getConversation, listConversations, listMessages } from "@/server/modules/friends/conversations";
@@ -21,6 +23,14 @@ export default function FriendsPage({ searchParams }: PageProps<"/conversas">) {
 /** Conversas, pedidos e (se houver) a conversa aberta na URL, já com as mensagens. */
 async function Friends({ searchParams }: { searchParams: PageProps<"/conversas">["searchParams"] }) {
   const [actor, raw] = await Promise.all([requireActor(), searchParams]);
+  // "Ver como" (docs/view-as.md): as conversas da pessoa vista nunca aparecem.
+  if (actor.viewAs) {
+    return (
+      <Card className="p-6">
+        <EmptyState title="As conversas ficam de fora do modo ver como" description={`Você está vendo a plataforma como ${actor.user.name}. Conversas são privadas: só quem participa lê.`} />
+      </Card>
+    );
+  }
   const conversa = typeof raw.conversa === "string" && UUID.test(raw.conversa) ? raw.conversa : null;
   const [conversations, requests, open] = await Promise.all([
     listConversations(actor),

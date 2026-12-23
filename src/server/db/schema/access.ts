@@ -81,3 +81,21 @@ export const userRoles = pgTable(
     check("user_roles_no_self_grant", sql`${t.grantedBy} is null or ${t.grantedBy} <> ${t.userId}`),
   ],
 );
+
+/**
+ * "Ver como": quem pode navegar pela plataforma na visão de outra pessoa, SOMENTE LEITURA e
+ * sem as conversas (docs/view-as.md). Não é permissão do catálogo nem papel: é uma concessão
+ * individual, gravada só pela CLI de operação (a role de runtime apenas lê a própria linha).
+ */
+export const viewAsGrants = pgTable(
+  "view_as_grants",
+  {
+    tenantId: tenantId(),
+    userId: uuid("user_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: "view_as_grants_pkey", columns: [t.tenantId, t.userId] }),
+    foreignKey({ name: "view_as_grants_user_fk", columns: [t.tenantId, t.userId], foreignColumns: [users.tenantId, users.id] }).onDelete("cascade"),
+  ],
+);

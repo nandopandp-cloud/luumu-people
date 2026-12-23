@@ -54,10 +54,20 @@ type RouteConfig<QS, BS, PS> = {
    * inesperado, log sem erro, caminho, payload ou usuário — só o requestId.
    */
   anonymous?: boolean;
+  /**
+   * "Ver como" (docs/view-as.md) é somente leitura: mutações respondem 403. Só as rotas que
+   * começam e encerram a visualização declaram `viewAs: "allow"`.
+   */
+  viewAs?: "allow";
   /** Corpo multipart/form-data (upload). O handler lê `request.formData()`; o tamanho total é limitado. */
   multipart?: { maxBytes: number };
   handler: (ctx: RouteContext<Infer<QS>, Infer<BS>, Infer<PS>>) => Promise<unknown>;
 };
+
+/** Contexto de quem está logado (no "ver como", a pessoa que abriu a visualização, com gravação). */
+function realContext(actor: AuthenticatedActor) {
+  return { tenantId: actor.tenantId, userId: actor.viewAs?.by.id ?? actor.userId };
+}
 
 /** Remove recursivamente qualquer chave de tenant vinda do cliente. */
 export function stripTenantKeys(value: unknown): unknown {
@@ -141,6 +151,9 @@ export function defineRoute<QS extends Schema | undefined = undefined, BS extend
           : undefined,
       );
       if (!actor) throw unauthorized();
+      if (actor.viewAs && MUTATING.has(request.method) && config.viewAs !== "allow") {
+        throw forbidden(`Você está vendo a plataforma como ${actor.user.name}: somente leitura. Saia da visualização para fazer alterações.`);
+      }
       // Senha provisória: nada da API até criar a própria (a troca é pelo Better Auth, fora daqui).
       if (actor.mustChangePassword) throw forbidden("Crie sua senha para continuar usando a plataforma.");
 
@@ -152,7 +165,7 @@ export function defineRoute<QS extends Schema | undefined = undefined, BS extend
         counted.limit ??
         (config.anonymous
           ? await checkVolatileRateLimit(actor, `anon:${actor.userId}`, rule)
-          : await checkRateLimit(actor, `api:${actor.userId}:${rule.limit}`, rule));
+          : await checkRateLimit(realContext(actor), `api:${actor.viewAs?.by.id ?? actor.userId}:${rule.limit}`, rule));
       if (!limit.allowed) {
         return problem(429, "Muitas requisições", "Aguarde um instante e tente novamente.", undefined, {
           "retry-after": String(limit.retryAfterSeconds),

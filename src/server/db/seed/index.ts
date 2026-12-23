@@ -165,6 +165,10 @@ async function seedOrganization(db: Database, org: SeedOrganization, passwordHas
     ),
   );
 
+  if (org.viewAs?.length) {
+    await db.insert(s.viewAsGrants).values(org.viewAs.map((key) => ({ tenantId, userId: ref(key) })));
+  }
+
   await db.insert(s.profileFieldPolicies).values(
     DEFAULT_EDITABLE_PROFILE_FIELDS.map((fieldKey) => ({ tenantId, fieldKey, editableByEmployee: true })),
   );

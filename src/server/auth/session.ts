@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { loadGrants } from "@/server/authz/grants";
 import type { Actor } from "@/server/authz/policy";
 import * as schema from "@/server/db/schema";
@@ -8,6 +8,7 @@ import { withTenant, type Tx } from "@/server/db/tenant";
 import { env } from "@/server/env";
 import { getAuth } from "./auth";
 import { evictUserSessions, sessionCache, type CachedSession } from "./session-cache";
+import { viewAsTarget } from "./view-as";
 
 export type SessionUser = {
   id: string;
@@ -22,7 +23,16 @@ export type AuthenticatedActor = Actor & {
   readonly sessionId: string;
   /** Senha provisória: precisa criar a própria antes de usar a plataforma. */
   readonly mustChangePassword: boolean;
+  /** Quem está logado tem a concessão de "ver como" (docs/view-as.md). */
+  readonly canViewAs?: boolean;
+  /**
+   * "Ver como": este ator é a VISÃO de outra pessoa (userId, papéis e dados são dela), aberta
+   * por `by`. Somente leitura: withTenant abre a transação READ ONLY e a API recusa mutações.
+   */
+  readonly viewAs?: ViewAs | null;
 };
+
+export type ViewAs = { readonly by: { readonly id: string; readonly name: string } };
 
 type SessionLookup = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof getAuth>>["api"]["getSession"]>>>;
 
@@ -102,7 +112,12 @@ export async function resolveActor(headers: Headers, alongside?: (tx: Tx, userId
   // Status e troca obrigatória de senha: sempre do banco (o cache da sessão pode estar defasado).
   const { grants, live } = await withTenant({ tenantId, userId: user.id }, async (tx) => {
     const [row] = await tx
-      .select({ status: schema.users.status, mustChangePassword: schema.users.mustChangePassword })
+      .select({
+        status: schema.users.status,
+        mustChangePassword: schema.users.mustChangePassword,
+        // A RLS só deixa ler a própria concessão.
+        canViewAs: sql<boolean>`exists (select 1 from ${schema.viewAsGrants} where ${schema.viewAsGrants.userId} = ${user.id})`,
+      })
       .from(schema.users)
       .where(eq(schema.users.id, user.id));
     const loaded = await loadGrants(tx, user.id);
@@ -114,12 +129,21 @@ export async function resolveActor(headers: Headers, alongside?: (tx: Tx, userId
     return null;
   }
 
+  const canViewAs = live.canViewAs === true;
+  const target = canViewAs && live.mustChangePassword !== true ? viewAsTarget(headers, session.id) : null;
+  if (target && target !== user.id) {
+    const viewed = await loadViewedActor(tenantId, target, { id: user.id, name: user.name }, session.id);
+    if (viewed) return viewed;
+  }
+
   return {
     userId: user.id,
     tenantId,
     grants,
     sessionId: session.id,
     mustChangePassword: live.mustChangePassword === true,
+    canViewAs,
+    viewAs: null,
     user: {
       id: user.id,
       tenantId,
@@ -128,6 +152,33 @@ export async function resolveActor(headers: Headers, alongside?: (tx: Tx, userId
       image: user.image ?? null,
     },
   };
+}
+
+/**
+ * Ator da pessoa vista no "ver como": os papéis e os dados são dela, a transação é somente
+ * leitura e as conversas ficam de fora (RLS). Pessoa inativa ou de outra empresa: null (a
+ * visualização termina sozinha e quem está logado volta à própria visão).
+ */
+async function loadViewedActor(tenantId: string, targetId: string, by: ViewAs["by"], sessionId: string): Promise<AuthenticatedActor | null> {
+  const viewAs: ViewAs = { by };
+  return withTenant({ tenantId, userId: targetId, viewAs }, async (tx) => {
+    const [row] = await tx
+      .select({ name: schema.users.name, email: schema.users.email, image: schema.users.image })
+      .from(schema.users)
+      .where(and(eq(schema.users.id, targetId), eq(schema.users.status, "active")));
+    if (!row) return null;
+    return {
+      userId: targetId,
+      tenantId,
+      grants: await loadGrants(tx, targetId),
+      sessionId,
+      // A troca de senha provisória é da pessoa: não prende quem só está olhando.
+      mustChangePassword: false,
+      canViewAs: true,
+      viewAs,
+      user: { id: targetId, tenantId, name: row.name, email: row.email, image: row.image ?? null },
+    };
+  });
 }
 
 /** Revoga todas as sessões de um usuário (troca de papel, desativação, reset). */

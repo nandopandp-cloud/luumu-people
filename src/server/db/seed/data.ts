@@ -33,6 +33,8 @@ export type SeedOrganization = {
   positions: { name: string; managerial?: boolean }[];
   levels: { name: string; rank: number }[];
   tags: string[];
+  /** Quem tem a concessão de "ver como" (docs/view-as.md). */
+  viewAs?: string[];
   people: SeedPerson[];
 };
 
@@ -180,6 +182,7 @@ export const aurora: SeedOrganization = {
   ],
   levels,
   tags: ["Liderança", "Onboarding 2025", "Embaixadores de Cultura"],
+  viewAs: ["paula"],
   people: toPeople(auroraPeople),
 };
 

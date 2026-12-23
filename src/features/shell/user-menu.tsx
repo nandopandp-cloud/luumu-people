@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, ChevronDown, LogOut, UserRound } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, Eye, LogOut, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
@@ -15,9 +15,11 @@ export type UserMenuProps = {
   /** Ambiente atual e se o usuário pode alternar para o outro. */
   environment: "employee" | "management";
   canManage: boolean;
+  /** Concessão individual de "ver como" (docs/view-as.md). */
+  canViewAs?: boolean;
 };
 
-export function UserMenu({ name, subtitle, image, environment, canManage }: UserMenuProps) {
+export function UserMenu({ name, subtitle, image, environment, canManage, canViewAs = false }: UserMenuProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
@@ -57,6 +59,13 @@ export function UserMenu({ name, subtitle, image, environment, canManage }: User
             <Link href={environment === "employee" ? "/gestao" : "/inicio"}>
               <ArrowLeftRight aria-hidden />
               {environment === "employee" ? "Ir para a gestão" : "Ir para minha experiência"}
+            </Link>
+          </MenuItem>
+        ) : null}
+        {canViewAs ? (
+          <MenuItem asChild>
+            <Link href="/ver-como">
+              <Eye aria-hidden /> Ver como outra pessoa
             </Link>
           </MenuItem>
         ) : null}

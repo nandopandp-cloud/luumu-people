@@ -4,6 +4,9 @@ REST em `/api/v1`, JSON, mesma origem da interface (cookie de sessão). Autentic
 
 ## Contrato de toda rota
 
+> Durante o **"ver como"** ([view-as.md](view-as.md)), toda mutação responde 403 (somente leitura), exceto `POST`/`DELETE /api/v1/view-as`.
+
+
 Rotas são declaradas com `defineRoute()` (`src/server/http/route.ts`):
 
 ```ts
@@ -41,6 +44,9 @@ Paginação por cursor: `?cursor=…&limit=…` → `{ items, nextCursor }`.
 |---|---|---|---|
 | GET | `/api/health` | pública | disponibilidade |
 | GET | `/api/v1/me` | autenticado | identidade, empresa, papéis, permissões efetivas, flags |
+| GET | `/api/v1/view-as` | autenticado + concessão individual (senão 404) | pessoas ativas que dá para ver (nome, foto, cargo, área, papéis) e a visualização atual ([view-as.md](view-as.md)) |
+| POST | `/api/v1/view-as` | autenticado + concessão individual | `{ userId }` começa ou troca o "ver como": grava o cookie assinado para a sessão; auditado (`view_as.started`) |
+| DELETE | `/api/v1/view-as` | autenticado | volta à própria visão e limpa o cookie; auditado (`view_as.ended`) |
 | GET | `/api/v1/me/profile` | autenticado | perfil próprio (profissional + pessoal + campos editáveis) |
 | PATCH | `/api/v1/me/profile` | autenticado | edita `preferredName`, `phone`, `headline` **se** a empresa permitir |
 | GET | `/api/v1/people` | `people.directory.read` | diretório no escopo do ator (`search`, `orgUnitId`, `status`, `cursor`, `limit`) |

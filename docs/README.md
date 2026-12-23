@@ -43,6 +43,7 @@ Mapa de tudo que está documentado, por tema. Os documentos são **vivos**: quem
 | [security.md](security.md) | autenticação, isolamento entre empresas, proteções HTTP, logs, uploads, LGPD, riscos conhecidos |
 | [rbac.md](rbac.md) | papéis, permissões, escopos, separação de domínios e prevenção de escalonamento |
 | [anonymous-surveys.md](anonymous-surveys.md) | contrato de anonimato das pesquisas: cofre, k-anonimato, o que nunca pode existir |
+| [view-as.md](view-as.md) | "ver como": concessão individual para navegar na visão de outra pessoa, somente leitura e sem conversas |
 | [vacations.md](vacations.md) | controle de férias: regras da CLT, situações derivadas, fluxo de pedido e aprovação, quem vê o quê |
 
 ### Operação e qualidade

@@ -53,6 +53,7 @@ Senha de todas: `Luumu@Demo2026` (só no seed local e de preview).
 | Notificações | ✅ | `/notificacoes` | `features/notifications` |
 | Perfil (dados, capa, foto, certificados, histórico) | ✅ | `/meu-perfil` | `features/profile` |
 | Busca global | ✅ | `/busca` | `features/search` |
+| Ver como (visão de outra pessoa, só leitura e sem conversas; concessão individual — [view-as.md](view-as.md)) | ✅ | `/ver-como` | `features/view-as` |
 | Cursos, aulas e certificados | 🚩 `module_learning` | `/meus-cursos`, `/certificados/[courseId]` | `features/courses` |
 | Trilhas de aprendizagem | 🚩 `module_learning` | `/trilhas` | `features/paths` |
 | Biblioteca | 🕒 `module_library` | `/biblioteca` | — |

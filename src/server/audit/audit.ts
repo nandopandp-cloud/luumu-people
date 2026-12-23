@@ -62,6 +62,8 @@ export const AUDIT_ACTIONS = [
   "survey.closed",
   "survey.paused",
   "survey.resumed",
+  "view_as.started",
+  "view_as.ended",
   "tenant.seeded",
   "tenant.demo_data_removed",
 ] as const;

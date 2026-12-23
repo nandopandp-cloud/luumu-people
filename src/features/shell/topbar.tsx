@@ -71,12 +71,13 @@ async function TopbarUser({ environment }: { environment: "employee" | "manageme
         image={profile.image}
         environment={environment}
         canManage={hasPermissionAnywhere(actor, "management.access")}
+        canViewAs={actor.canViewAs === true}
       />
-      {/* Sentimento do dia: selo sobre o avatar e o modal (abre sozinho no 1º acesso do dia). */}
+      {/* Sentimento do dia: selo sobre o avatar e o modal (abre sozinho no 1º acesso do dia; no "ver como", nunca). */}
       {today ? (
         <>
           <MoodTopbarBadge today={today} />
-          <MoodDialogHost today={today} />
+          {actor.viewAs ? null : <MoodDialogHost today={today} />}
         </>
       ) : null}
     </div>

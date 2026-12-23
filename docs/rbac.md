@@ -49,6 +49,8 @@ Capacidades sobre os **próprios** dados (perfil, cursos, responder pesquisas, a
 | G&G / People | TENANT | pessoas, estrutura, aprendizagem, desenvolvimento, férias, pesquisas, relatórios |
 | Administrador | TENANT | todas as permissões do catálogo |
 
+**"Ver como" não é papel nem permissão.** É uma concessão individual (`view_as_grants`), gravada só pela CLI: quem a tem navega na visão de outra pessoa ativa, com os papéis e escopos **dela**, somente leitura e sem as conversas ([view-as.md](view-as.md)). Não permite agir em nome de ninguém, então não é um caminho de escalonamento.
+
 **Super Admin não é papel de tenant.** Opera no plano da plataforma (Fase 5), sem acesso a dados de empresas. Papéis de sistema não podem ser alterados pela aplicação: uma policy `RESTRICTIVE` no banco impede.
 
 ## Prevenção de escalonamento

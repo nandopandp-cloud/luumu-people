@@ -119,6 +119,8 @@ export async function openFile(actor: AuthenticatedActor, id: string, opts: { if
       })
       .from(s.files)
       .where(and(eq(s.files.id, id), isNull(s.files.deletedAt)));
+    // "Ver como": anexos de conversa nunca são entregues (a RLS também os esconde).
+    if (found?.purpose === "chat_attachment" && actor.viewAs) return undefined;
     if (found?.purpose === "chat_attachment" && found.ownerUserId !== actor.userId) {
       const [visible] = await tx.select({ id: s.chatMessages.id }).from(s.chatMessages).where(eq(s.chatMessages.fileId, id)).limit(1);
       if (!visible) return undefined;

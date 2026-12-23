@@ -26,6 +26,7 @@ Regras para todos:
 | `pnpm tenant:create --slug … --name … --admin-email … --admin-name …` | `create-tenant.mts` | cria uma empresa real e o primeiro Administrador, com senha temporária exibida uma vez |
 | `pnpm tsx scripts/org-from-spreadsheet.mts organograma.csv --tenant … --out …` | `org-from-spreadsheet.mts` | converte o organograma (CSV: nome, área, cargo, hierarquia, gestor, e-mail) no JSON de importação |
 | `pnpm org:import <estrutura.json>` | `import-structure.mts` | importa áreas, cargos, níveis e pessoas de uma empresa. Idempotente; pessoas novas recebem senha provisória (`IMPORT_PASSWORD`) e trocam no primeiro acesso |
+| `pnpm tsx scripts/view-as-grant.mts --tenant … (--list \| --user "<nome, e-mail ou id>" [--revoke] [--apply])` | `view-as-grant.mts` | concede, retira ou lista o **"ver como"** ([view-as.md](view-as.md)): a aplicação só lê a concessão, então ela só muda por aqui. Simulação sem `--apply` |
 | `pnpm tsx scripts/purge-demo-people.mts --tenant … --keep <e-mail>` | `purge-demo-people.mts` | remove pessoas e conteúdo de **demonstração** de uma empresa, mantendo as contas de `--keep`. `--reset-development` também limpa PDIs, avaliações e histórico encerrado. Simulação sem `--apply` |
 
 Fluxo para colocar uma empresa real no ar: [deployment.md](deployment.md#importar-pessoas-reais-substituindo-dados-de-demonstração).

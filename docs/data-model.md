@@ -20,7 +20,7 @@ flowchart LR
     I["Identidade<br/>users, sessions, accounts"]
     E["Estrutura organizacional<br/>org_units, positions, job_levels"]
     C["Colaborador<br/>employee_profiles, lotação, gestor"]
-    A["Acesso<br/>roles, user_roles"]
+    A["Acesso<br/>roles, user_roles, view_as_grants"]
     P["Plataforma<br/>audit_logs, feature_flags, files, usage_days"]
     COM["Comunicação<br/>announcements, events, banners"]
     L["Aprendizagem<br/>courses, learning_paths, enrollments"]
@@ -272,6 +272,7 @@ erDiagram
 - A atribuição carrega o **escopo**. `scope_org_unit_id` é preenchido se, e somente se, o escopo é `ORG_UNIT_TREE` (CHECK).
 - Ninguém concede papel a si mesmo (`granted_by <> user_id`, CHECK).
 - Revogar preenche `revoked_at`/`revoked_by`: o histórico de acesso nunca é apagado. Índice único parcial impede a mesma atribuição ativa em duplicidade.
+- `view_as_grants` (`tenant_id`, `user_id`, `created_at`; PK composta) é a concessão individual do **"ver como"** ([view-as.md](view-as.md)): fora do catálogo e dos papéis, gravada só pela CLI; o runtime lê apenas a própria linha.
 
 ## Plataforma
 

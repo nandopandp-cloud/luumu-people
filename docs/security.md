@@ -74,9 +74,13 @@ A CSP é estática e permite `'unsafe-inline'` em scripts. Nonces exigiriam rend
 - **Destaques** usam só atividade pública nos comunicados que a pessoa vê (comunicados publicados, comentários e curtidas recebidas em comentários). Mensagens privadas nunca entram em cálculo algum.
 - **Presença** continua só entre amigos (o "online" não aparece em cartões de quem não é amigo).
 
+## Ver como
+
+Concessão individual (`view_as_grants`, só pela CLI) para navegar na visão de outra pessoa ativa da empresa: **somente leitura** (API recusa mutações; transação `READ ONLY` no banco) e **sem conversas** (serviços recusam e policies `RESTRICTIVE` escondem o chat com `app.view_as` ligado). Cookie `HttpOnly` assinado com HMAC sobre a sessão; concessão e pessoa vista conferidas a cada requisição; início e fim auditados em nome de quem está logado. Detalhes em [view-as.md](view-as.md).
+
 ## Auditoria
 
-`audit_logs` é append-only: a role de runtime só tem `INSERT`/`SELECT`, e um trigger rejeita `UPDATE`, `DELETE` e `TRUNCATE`. A lista de ações é fechada (`AUDIT_ACTIONS`). Hoje registra login (com o método: senha ou Google), vínculo de login corporativo, logout, sessão revogada, redefinição de senha, concessão e revogação de papel, edição de perfil, criação/edição/publicação/arquivamento de comunicados, remoção de comentário por moderação (sem o texto), criação/edição/exclusão de eventos e links rápidos e criação/edição/lançamento/encerramento de pesquisas e pedido, lançamento, aprovação, recusa e cancelamento de férias. As ações de pessoas, estrutura, configurações e exportação entram com seus módulos. **Nunca** registra resposta de pesquisa anônima nem o vínculo entre pessoa e resposta.
+`audit_logs` é append-only: a role de runtime só tem `INSERT`/`SELECT`, e um trigger rejeita `UPDATE`, `DELETE` e `TRUNCATE`. A lista de ações é fechada (`AUDIT_ACTIONS`). Hoje registra login (com o método: senha ou Google), vínculo de login corporativo, logout, sessão revogada, redefinição de senha, concessão e revogação de papel, edição de perfil, criação/edição/publicação/arquivamento de comunicados, remoção de comentário por moderação (sem o texto), criação/edição/exclusão de eventos e links rápidos e criação/edição/lançamento/encerramento de pesquisas e pedido, lançamento, aprovação, recusa e cancelamento de férias, e o início e o fim do "ver como". As ações de pessoas, estrutura, configurações e exportação entram com seus módulos. **Nunca** registra resposta de pesquisa anônima nem o vínculo entre pessoa e resposta.
 
 ## Uploads
 

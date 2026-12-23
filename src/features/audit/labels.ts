@@ -57,6 +57,8 @@ export const AUDIT_LABELS: Record<AuditAction, string> = {
   "survey.closed": "Pesquisa encerrada",
   "survey.paused": "Pesquisa pausada",
   "survey.resumed": "Pesquisa retomada",
+  "view_as.started": "Ver como: visualização iniciada",
+  "view_as.ended": "Ver como: visualização encerrada",
   "tenant.seeded": "Empresa criada",
   "tenant.demo_data_removed": "Dados de demonstração removidos",
 };

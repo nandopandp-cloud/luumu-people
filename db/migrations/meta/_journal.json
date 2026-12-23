@@ -379,6 +379,20 @@
       "when": 1798060728908,
       "tag": "0053_vacation_days_span",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798062209474,
+      "tag": "0054_view_as_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798062221953,
+      "tag": "0055_view_as_security",
+      "breakpoints": true
     }
   ]
 }

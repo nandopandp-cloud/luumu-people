@@ -200,8 +200,8 @@ export async function getColleagueProfile(actor: AuthenticatedActor, userId: str
       .orderBy(asc(displayName))
       .limit(5);
 
-    // Conversas que a pessoa atual vê (RLS) em que o colega também está.
-    const shared = await tx.execute(sql`
+    // Conversas que a pessoa atual vê (RLS) em que o colega também está. No "ver como", nenhuma.
+    const shared = actor.viewAs ? { rows: [] } : await tx.execute(sql`
       select c.id, c.kind, c.title,
         (select count(*)::int from conversation_members x where x.conversation_id = c.id and x.left_at is null) as member_count
       from conversations c
