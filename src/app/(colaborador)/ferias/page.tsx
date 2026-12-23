@@ -1,55 +1,89 @@
 import type { Metadata } from "next";
+import type { Route } from "next";
 import { Suspense } from "react";
+import { Card } from "@/design-system/components/card";
+import { EmptyState } from "@/design-system/components/empty-state";
 import { Skeleton } from "@/design-system/components/feedback";
-import { PageHero } from "@/features/page/page-hero";
 import { RequestUnavailableButton, RequestVacationButton } from "@/features/vacations/actions";
+import { VacationHistory } from "@/features/vacations/history";
 import { brDate } from "@/features/vacations/labels";
-import { VacationOverviewView } from "@/features/vacations/overview";
-import { VacationMap } from "@/features/vacations/team";
+import { CurrentPeriodCard, NextPeriodCard, VACATION_TABS, VacationNotice, VacationSummary, VacationTabs, VacationsHero, type VacationTab } from "@/features/vacations/my-vacations";
+import { currentPeriod, nextPeriod } from "@/features/vacations/periods";
+import { TeamCalendar } from "@/features/vacations/team-calendar";
 import { requireActor } from "@/server/dal";
-import { getVacationOverview, listPeerVacations, type VacationOverview } from "@/server/modules/vacations/service";
+import { getTeamCalendar, getVacationOverview, type VacationOverview } from "@/server/modules/vacations/service";
 
 export const metadata: Metadata = { title: "Férias" };
 
-/** Minhas férias: quando posso pedir, saldo, prazos, pedidos e histórico; e as datas da minha área. */
-export default function VacationsPage() {
+type SP = PageProps<"/ferias">["searchParams"];
+const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
+/**
+ * Minhas férias: saldo, vencidas, próximas férias e o período em aquisição; e três abas —
+ * Meus períodos (período atual, próximo e o mês do time), Calendário do time e Histórico.
+ */
+export default function VacationsPage({ searchParams }: PageProps<"/ferias">) {
   return (
     <>
-      <PageHero title="Minhas férias" description="Acompanhe seu saldo, os prazos de cada período e o andamento dos seus pedidos." bubble="Descansar também faz parte do crescimento!" />
+      <VacationsHero />
       <Suspense fallback={<Skeleton className="h-[480px] rounded-xl" />}>
-        <Content />
+        <Content searchParams={searchParams} />
       </Suspense>
     </>
   );
 }
 
-async function Content() {
-  const actor = await requireActor();
-  const [overview, peers] = await Promise.all([getVacationOverview(actor), listPeerVacations(actor)]);
+async function Content({ searchParams }: { searchParams: SP }) {
+  const [actor, sp] = await Promise.all([requireActor(), searchParams]);
+  const raw = first(sp.aba);
+  const tab: VacationTab = VACATION_TABS.some((t) => t.value === raw) ? (raw as VacationTab) : "periodos";
+  const [overview, calendar] = await Promise.all([getVacationOverview(actor), tab === "historico" ? null : getTeamCalendar(actor)]);
+  const current = currentPeriod(overview.periods);
+  const next = nextPeriod(overview.periods, current);
+
+  const action =
+    overview.canRequest && overview.debitPeriod ? (
+      <RequestVacationButton size="lg" period={overview.debitPeriod} entries={overview.entries} today={overview.today} managerName={overview.manager?.name ?? null} />
+    ) : (
+      <RequestUnavailableButton size="lg" reason={unavailableReason(overview)} />
+    );
+
   return (
-    <div className="space-y-6">
-      <VacationOverviewView
-        overview={overview}
-        actions={
-          overview.canRequest && overview.debitPeriod ? (
-            <RequestVacationButton period={overview.debitPeriod} entries={overview.entries} today={overview.today} managerName={overview.manager?.name ?? null} />
-          ) : (
-            <RequestUnavailableButton reason={unavailableReason(overview)} />
-          )
-        }
-      />
-      {peers.orgUnit && peers.members.length ? (
-        <VacationMap
-          members={peers.members}
-          entries={peers.entries}
-          today={peers.today}
-          title={`Férias da área ${peers.orgUnit}`}
-          description="Férias aprovadas dos colegas da sua área, para combinar as ausências do time."
-          showPending={false}
-        />
+    <>
+      {overview.missingHireDate ? null : <VacationSummary overview={overview} />}
+      <VacationNotice overview={overview} detailsHref={(status) => `/ferias?aba=historico&status=${status}` as Route} />
+      <VacationTabs current={tab} action={action} />
+
+      {tab === "periodos" ? (
+        <div className="space-y-6">
+          {overview.missingHireDate ? (
+            <Card>
+              <EmptyState title="Data de admissão não informada" description={unavailableReason(overview)} />
+            </Card>
+          ) : current ? (
+            <div className="grid gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+              <CurrentPeriodCard period={current} today={overview.today} message={periodMessage(overview)} />
+              {next ? <NextPeriodCard period={next} /> : null}
+            </div>
+          ) : null}
+          {calendar ? <TeamCalendar variant="compact" members={calendar.members} entries={calendar.entries} today={calendar.today} expired={calendar.expired} orgUnit={calendar.orgUnit} /> : null}
+        </div>
       ) : null}
-    </div>
+
+      {tab === "calendario" && calendar ? (
+        <TeamCalendar variant="full" members={calendar.members} entries={calendar.entries} today={calendar.today} expired={calendar.expired} orgUnit={calendar.orgUnit} />
+      ) : null}
+
+      {tab === "historico" ? <VacationHistory periods={overview.periods} requests={overview.requests} today={overview.today} currentStart={current?.start ?? null} initialStatus={first(sp.status)} /> : null}
+    </>
   );
+}
+
+/** Frase do "Período atual": se já dá para pedir ou o que falta. */
+function periodMessage(overview: VacationOverview) {
+  if (overview.canRequest) return "Você já pode solicitar suas férias.";
+  if (!overview.eligible && overview.eligibleFrom) return `Você poderá solicitar a partir de ${brDate(overview.eligibleFrom)}, quando completar 12 meses de empresa.`;
+  return "Todo o saldo deste período já foi pedido ou agendado.";
 }
 
 /** Por que ainda não dá para pedir, e o que destrava. */

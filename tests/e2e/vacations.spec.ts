@@ -19,12 +19,28 @@ test.describe("Férias", () => {
 
     await signIn(page, "fernando.santos@aurora.example");
     await gotoHydrated(page, "/ferias");
-    await expect(page.getByRole("heading", { level: 1, name: "Minhas férias" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Períodos aquisitivos" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Férias" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Resumo das férias" }).getByText("15 dias")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Meus períodos" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Você já pode solicitar suas férias.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Próximo período" })).toBeVisible();
+    // Mês do time: a própria pessoa e os colegas de Growth (só datas aprovadas, sem saldo).
+    await expect(page.getByRole("heading", { name: "Férias da equipe" })).toBeVisible();
+    await expect(page.getByRole("list", { name: /^Férias do time em / }).getByText(/^Você/)).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole("link", { name: "Calendário do time" }).click();
+    await expect(page.getByRole("heading", { name: "Calendário do time" })).toBeVisible();
+    await expect(page.getByText(/em período vencido/)).toHaveCount(0);
+    const month = page.getByRole("combobox", { name: "Mês do calendário" });
+    const before = await month.inputValue();
+    await page.getByRole("button", { name: "Próximo mês" }).click();
+    await expect(month).not.toHaveValue(before);
+    await expectAccessible(page);
+
+    await page.getByRole("link", { name: "Histórico" }).click();
     await expect(page.getByRole("heading", { name: "Histórico de férias" })).toBeVisible();
-    await expect(page.getByText("Carla Mendes, sua gestão direta.")).toBeVisible();
-    // Mapa da área: só as datas aprovadas dos colegas de Growth (sem saldo nem pedidos).
-    await expect(page.getByRole("heading", { name: /^Férias da área Growth em \d{4}$/ })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Período atual" })).toBeVisible();
     await expectAccessible(page);
 
     await page.getByRole("button", { name: "Solicitar férias" }).click();
@@ -46,7 +62,13 @@ test.describe("Férias", () => {
     await expect(page.getByText("Pedido enviado para aprovação!").first()).toBeVisible();
     const row = page.getByRole("row").filter({ hasText: br(start) });
     await expect(row.getByText("Em análise")).toBeVisible();
-    await expect(row.getByText("Aguardando a gestão")).toBeVisible();
+    await row.getByRole("button", { name: /^Opções de férias/ }).click();
+    await page.getByRole("menuitem", { name: "Ver detalhes" }).click();
+    const details = page.getByRole("dialog", { name: new RegExp(`^Férias de ${br(start)}`) });
+    await expect(details.getByText("“Viagem com a família.”")).toBeVisible();
+    await expect(details.getByRole("button", { name: /Cancelar férias/ })).toBeVisible();
+    await details.getByRole("button", { name: "Fechar", exact: true }).last().click();
+    await expect(details).toBeHidden();
 
     await page.context().clearCookies();
     await signIn(page, "carla.mendes@aurora.example");
@@ -78,6 +100,13 @@ test.describe("Férias", () => {
     await expect(page.getByText("Férias aprovadas!").first()).toBeVisible();
     await expect(page.getByRole("button", { name: new RegExp(`Aprovar férias Fernando Santos: ${br(start)}`) })).toHaveCount(0);
 
+    // Na área de colaborador, quem lidera vê o time pela hierarquia e quantos têm férias vencidas.
+    await gotoHydrated(page, "/ferias?aba=calendario");
+    await expect(page.getByText(/^\d+ em período vencido$/)).toBeVisible();
+    await expect(page.getByRole("list", { name: /^Férias do time em / }).getByRole("listitem").filter({ hasText: "Lucas Ferreira" })).toBeVisible();
+    await expectAccessible(page);
+
+    await gotoHydrated(page, "/gestao/ferias");
     await page.getByRole("link", { name: "Mapa de férias" }).click();
     await expect(page.getByRole("heading", { name: /^Mapa de férias de \d{4}$/ })).toBeVisible();
     await expectAccessible(page);
@@ -89,6 +118,18 @@ test.describe("Férias", () => {
     // A gestão direta lança o histórico de quem lidera; a admissão já informada, só o G&G corrige.
     await expect(page.getByRole("button", { name: "Lançar férias" })).toBeVisible();
     await expect(page.getByRole("button", { name: /admissão/ })).toHaveCount(0);
+    await expectAccessible(page);
+  });
+
+  test("férias vencidas: aviso no topo e o histórico já filtrado", async ({ page }) => {
+    await signIn(page, "helena.duarte@aurora.example");
+    await gotoHydrated(page, "/ferias");
+    await expect(page.getByRole("alert").getByText(/^Você tem \d+ dias? de férias vencidos$/)).toBeVisible();
+    await page.getByRole("link", { name: "Ver detalhes" }).click();
+    await expect(page.getByRole("heading", { name: "Histórico de férias" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Status" })).toHaveValue("vencido");
+    await expect(page.getByRole("cell", { name: "Férias não usufruídas" }).first()).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Concluído" })).toHaveCount(0);
     await expectAccessible(page);
   });
 

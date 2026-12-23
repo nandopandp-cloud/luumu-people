@@ -405,6 +405,61 @@ export async function listPeerVacations(actor: AuthenticatedActor) {
   });
 }
 
+export type TeamCalendar = Awaited<ReturnType<typeof getTeamCalendar>>;
+
+/**
+ * "Calendário do time" da área do colaborador. Quem lidera alguém (e tem vacation.read) vê a
+ * própria pessoa + a cadeia de gestão abaixo dela, com quantos estão em período vencido; os
+ * demais veem a própria pessoa + os colegas da mesma área, só com datas aprovadas (como em
+ * `listPeerVacations`), sem nenhum dado de saldo.
+ */
+export async function getTeamCalendar(actor: AuthenticatedActor) {
+  const leads =
+    hasPermissionAnywhere(actor, "vacation.read") &&
+    (await withTenant(actor, async (tx) => Boolean(rows<{ leads: boolean }>(await tx.execute(sql`select exists(select 1 from ${directReportsSql(actor.userId)} d(user_id)) as leads`))[0]?.leads)));
+  if (leads) {
+    const team = await listTeamVacations(actor, { scope: "times" });
+    const members = team.members
+      .map((m) => ({ id: m.id, name: m.name, image: m.image, position: m.position, isSelf: m.isSelf }))
+      .sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name, "pt-BR"));
+    return {
+      today: team.today,
+      kind: "team" as const,
+      orgUnit: null,
+      members,
+      entries: team.calendar.filter((e) => e.status === "approved").map(({ id, userId, startDate, endDate, days }) => ({ id, userId, startDate, endDate, days })),
+      /** Pessoas do time com férias vencidas (só para quem lidera). */
+      expired: team.kpis.expired,
+    };
+  }
+  const peers = await listPeerVacations(actor);
+  const self = await withTenant(actor, async (tx) => {
+    const [person] = rows<{ id: string; name: string; image: string | null; position: string | null }>(
+      await tx.execute(sql`
+        select u.id, u.name, u.image, p.name as position from users u
+        left join employment_assignments ea on ea.user_id = u.id and ea.valid_to is null
+        left join positions p on p.id = ea.position_id
+        where u.id = ${actor.userId}`),
+    );
+    const entries = rows<{ id: string; userId: string; startDate: string; endDate: string; days: number }>(
+      await tx.execute(sql`
+        select v.id, v.user_id as "userId", v.start_date::text as "startDate", v.end_date::text as "endDate", v.days::int as days
+        from vacation_requests v
+        where v.user_id = ${actor.userId} and v.status = 'approved' and v.end_date >= ${`${Number(peers.today.slice(0, 4)) - 1}-01-01`}
+        order by v.start_date`),
+    );
+    return { person, entries };
+  });
+  return {
+    today: peers.today,
+    kind: "area" as const,
+    orgUnit: peers.orgUnit,
+    members: [...(self.person ? [{ ...self.person, isSelf: true }] : []), ...peers.members.map((m) => ({ ...m, isSelf: false }))],
+    entries: [...self.entries, ...peers.entries.map(({ id, userId, startDate, endDate, days }) => ({ id, userId, startDate, endDate, days }))],
+    expired: null,
+  };
+}
+
 /* -------------------------------------------------------------- alterações */
 
 async function audit(tx: Tx, actor: AuthenticatedActor, action: AuditAction, requestId: string, userId: string, meta: Meta, extra: Record<string, unknown> = {}) {

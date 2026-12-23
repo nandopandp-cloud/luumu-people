@@ -9,7 +9,7 @@ import * as peersRoute from "@/app/api/v1/vacations/peers/route";
 import * as teamRoute from "@/app/api/v1/vacations/team/route";
 import { addDays, todayInBrazil, weekday } from "@/lib/vacations";
 import { resolveActor } from "@/server/auth/session";
-import { getVacationOverview, listTeamVacations } from "@/server/modules/vacations/service";
+import { getTeamCalendar, getVacationOverview, listTeamVacations } from "@/server/modules/vacations/service";
 import { headersWith, signIn } from "../support/auth";
 import { expectDbError, testDatabase, userOf } from "../support/db";
 import { call } from "../support/http";
@@ -327,5 +327,27 @@ describe("controle de férias", () => {
       ),
       /not_self_decision/,
     );
+  });
+
+  it("calendário do time na área do colaborador: liderança vê a cadeia; os demais, a área (só datas aprovadas)", async () => {
+    const carla = await getTeamCalendar(await actorOf("carla"));
+    expect(carla.kind).toBe("team");
+    expect(carla.members[0]).toMatchObject({ id: await idOf("carla"), isSelf: true });
+    expect(carla.members.map((m) => m.name)).toEqual(expect.arrayContaining(["Lucas Ferreira", "Helena Duarte"]));
+    expect(carla.expired).toEqual(expect.any(Number));
+
+    const fernando = await getTeamCalendar(await actorOf("fernando"));
+    expect(fernando.kind).toBe("area");
+    expect(fernando.orgUnit).toBe("Growth");
+    expect(fernando.expired).toBeNull();
+    expect(fernando.members[0]).toMatchObject({ id: await idOf("fernando"), isSelf: true });
+    expect(fernando.members.some((m) => m.name === "Lucas Ferreira")).toBe(false);
+    // Só partes aprovadas, de quem está no calendário, e nada de saldo ou comentário.
+    const ids = new Set(fernando.members.map((m) => m.id));
+    expect(fernando.entries.every((e) => ids.has(e.userId))).toBe(true);
+    expect(fernando.entries.every((e) => Object.keys(e).sort().join() === "days,endDate,id,startDate,userId")).toBe(true);
+    const { db } = await testDatabase();
+    const notApproved = (await db.execute(sql`select id from vacation_requests where status <> 'approved'`)) as unknown as { rows: { id: string }[] };
+    expect(fernando.entries.some((e) => notApproved.rows.some((r) => r.id === e.id))).toBe(false);
   });
 });

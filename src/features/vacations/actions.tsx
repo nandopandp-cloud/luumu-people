@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarCheck, CalendarPlus, Check, History, X } from "lucide-react";
+import { CalendarCheck, Check, History, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { Button } from "@/design-system/components/button";
@@ -136,7 +136,7 @@ function DraftFields({
 }
 
 /** "Solicitar férias": a própria pessoa, com 12 meses de casa e saldo. A gestão direta decide. */
-export function RequestVacationButton({ period, entries, today, managerName }: { period: AcquisitionPeriod; entries: VacationEntry[]; today: string; managerName: string | null }) {
+export function RequestVacationButton({ period, entries, today, managerName, size }: { period: AcquisitionPeriod; entries: VacationEntry[]; today: string; managerName: string | null; size?: "md" | "lg" }) {
   const [open, setOpen] = useState(false);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [days, setDays] = useState(String(Math.min(period.availableDays, VACATION_RULES.entitlementDays)));
@@ -165,8 +165,8 @@ export function RequestVacationButton({ period, entries, today, managerName }: {
         </>
       }
       trigger={
-        <Button>
-          <CalendarPlus aria-hidden /> Solicitar férias
+        <Button size={size}>
+          <Plus aria-hidden /> Solicitar férias
         </Button>
       }
     >
@@ -400,7 +400,7 @@ export function HireDateButton({ userId, personName, value, today }: { userId: s
 }
 
 /** "Solicitar férias" para quem ainda não pode pedir: o botão continua lá e explica o motivo e o próximo passo. */
-export function RequestUnavailableButton({ reason }: { reason: string }) {
+export function RequestUnavailableButton({ reason, size }: { reason: string; size?: "md" | "lg" }) {
   const [open, setOpen] = useState(false);
   return (
     <Modal
@@ -409,8 +409,8 @@ export function RequestUnavailableButton({ reason }: { reason: string }) {
       title="Ainda não dá para pedir férias"
       description={reason}
       trigger={
-        <Button>
-          <CalendarPlus aria-hidden /> Solicitar férias
+        <Button size={size}>
+          <Plus aria-hidden /> Solicitar férias
         </Button>
       }
     >

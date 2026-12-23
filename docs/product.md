@@ -46,7 +46,7 @@ Senha de todas: `Luumu@Demo2026` (só no seed local e de preview).
 | Início (saudação, sentimento do dia, PDI, atividades, comunicados, banners) | ✅ | `/inicio` | `features/home`, `features/wellbeing`, `features/banners` |
 | Comunicados e agenda (mural, reações, comentários com menções, eventos) | ✅ | `/comunicados`, `/comunicados/eventos` | `features/announcements`, `features/communication` |
 | Desenvolvimento (visão geral, PDI, competências, evolução, mentoria) | ✅ | `/desenvolvimento` | `features/development` |
-| Férias (saldo, prazos, pedidos, histórico) | ✅ | `/ferias` | `features/vacations` |
+| Férias (saldo, vencidas, período atual e próximo, calendário do time com feriados, histórico com filtros e exportação) | ✅ | `/ferias` | `features/vacations` |
 | Pesquisas (clima, eNPS, pulso; anônimas ou identificadas) | ✅ | `/pesquisas`, `/pesquisas/[id]` | `features/surveys` |
 | Conexões e amigos (descobrir pessoas, pedidos, interesses) | ✅ | `/amigos`, `/pessoas/[userId]` | `features/friends`, `features/connections` |
 | Conversas (diretas e em grupo, chat flutuante) | ✅ | `/conversas` | `features/friends` |

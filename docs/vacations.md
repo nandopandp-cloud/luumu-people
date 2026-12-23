@@ -47,7 +47,7 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
 
 | Papel | Acesso |
 |---|---|
-| Todas as pessoas | as próprias férias (`/ferias`) e, no **mapa da área**, as datas das férias **aprovadas** dos colegas da mesma área (lotação atual), inclusive a liderança lotada nela — sem saldo, vencidas, pedidos em análise, abono ou comentários |
+| Todas as pessoas | as próprias férias (`/ferias`) e, no **calendário do time**, as datas das férias **aprovadas** dos colegas da mesma área (lotação atual), inclusive a liderança lotada nela — sem saldo, vencidas, pedidos em análise, abono ou comentários |
 | Gestor | as próprias + `vacation.read` na **cadeia de gestão** abaixo dela (TEAM_TREE: liderados diretos e indiretos, em qualquer área — o time é a hierarquia, não a área); `vacation.approve` (decide só a equipe direta) |
 | Editor | como qualquer pessoa: papel de conteúdo, sem `vacation.*` (a exceção de dez/2026 foi removida) |
 | G&G / People, Administrador | `vacation.read`, `vacation.approve`, `vacation.manage` na empresa toda |
@@ -57,6 +57,12 @@ Exemplo: a coordenação vê o próprio time; a gerência vê a coordenação e 
 Gestão (`vacation.approve`) decide, lança o histórico e informa a admissão em branco **somente** de quem tem nela a gestão direta atual.
 
 Fora do escopo, 404. Na gestão (`/gestao/ferias`), quem lidera abre em **Meus times** (a própria pessoa + a cadeia abaixo dela); G&G/Administrador que também lidera alterna para **Empresa toda** (`?escopo=empresa`), e quem tem esse alcance sem liderar ninguém abre direto na empresa. Quem lidera mais de uma área (ex.: Produto e Design; Engenharia e Suporte) vê abas **por área** (`?area=`), com as áreas da lotação atual das pessoas do escopo; indicadores, pessoas, pedidos e mapa seguem a área escolhida. Depois: indicadores (vencidas, a vencer, pedidos em análise, em férias agora), abas **Pessoas** (busca e filtros por situação), **Pedidos em análise** e **Mapa de férias** (ano a ano, aprovadas e em análise).
+
+**Tela do colaborador (`/ferias`).** Cabeçalho com a arte da praia; indicadores (saldo disponível, dias vencidos, próximas férias, aquisitivo atual); o aviso mais urgente (vencidas → "Ver detalhes" abre o histórico já filtrado, a vencer, ou quando completa 12 meses); e três abas por URL, com **Solicitar férias** sempre à direita:
+
+- **Meus períodos** (padrão): o **período atual** (o adquirido mais antigo ainda no prazo com saldo; no primeiro ano, o que está em aquisição) com a linha do tempo início → elegível (12 meses) → vencimento, o **próximo período** (30 dias estimados) e o mês do time.
+- **Calendário do time** (`?aba=calendario`): o mês, com navegação de jan. do ano passado a dez. do próximo, fins de semana e **feriados nacionais** (`src/lib/holidays.ts`: fixos, Sexta-feira Santa e Consciência Negra desde 2024; pontos facultativos ficam de fora) e exportação `.ics` do mês, gerada no navegador com o que já está na tela. Quem lidera alguém vê a própria pessoa + a cadeia de gestão e quantos estão em período vencido; os demais, a própria pessoa + os colegas da área, só com datas aprovadas (`getTeamCalendar`).
+- **Histórico** (`?aba=historico&status=`): uma linha por pedido/férias e uma de saldo por período (em andamento, a vencer, vencido, em aquisição), com filtros por período e status, detalhes de cada linha (saldo, prazos, quem aprovou, comentários, cancelar quando pode) e exportação CSV (gerada no navegador, células neutralizadas contra fórmulas).
 
 ## Garantias no banco (0047)
 
