@@ -365,6 +365,13 @@
       "when": 1798058520124,
       "tag": "0051_vacation_approvals_security",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798059901254,
+      "tag": "0052_vacation_notifications",
+      "breakpoints": true
     }
   ]
 }

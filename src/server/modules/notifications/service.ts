@@ -6,6 +6,7 @@ import * as s from "@/server/db/schema";
 import { withTenant, type Tx } from "@/server/db/tenant";
 import { mentionNames } from "@/server/modules/announcements/engagement";
 import { visibleTo } from "@/server/modules/announcements/service";
+import { vacationNotices, type VacationNotice } from "@/server/modules/vacations/service";
 import { mentionsToPlainText } from "@/lib/mentions";
 
 /**
@@ -20,6 +21,8 @@ import { mentionsToPlainText } from "@/lib/mentions";
  *  - Amizade (calculadas, a partir de `friendships`): pedido recebido ainda
  *    pendente e pedido aceito pela outra pessoa (últimos 30 dias). Pedido
  *    recusado ou cancelado some sozinho.
+ *  - Férias (calculadas, src/server/modules/vacations): pedido na vez de quem aprova,
+ *    etapas e decisão para quem pediu, desfecho para quem aprovou uma etapa.
  *  - Categorias silenciadas nas preferências não aparecem nem contam.
  */
 
@@ -28,7 +31,7 @@ export const NOTIFICATION_TABS = ["todas", "nao-lidas", "mencoes"] as const;
 export type NotificationTab = (typeof NOTIFICATION_TABS)[number];
 
 export type NotificationView = {
-  /** Chave estável do item: `announcement|survey|reminder|friend|friendok:<id>`, `n:<id>` ou `like:<commentId>`. */
+  /** Chave estável do item: `announcement|survey|reminder|friend|friendok|vacreq|vacstep|vacdec|vaccancel|vacdone:<id>`, `n:<id>` ou `like:<commentId>`. */
   key: string;
   category: NotificationCategory;
   title: string;
@@ -52,7 +55,7 @@ export type NotificationCounts = {
   all: number;
   unread: number;
   mentions: number;
-  groups: { surveys: number; announcements: number; mentions: number; interactions: number };
+  groups: { surveys: number; announcements: number; mentions: number; interactions: number; vacations: number };
 };
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -87,6 +90,7 @@ export const SUMMARY_GROUP: Record<NotificationCategory, keyof NotificationCount
   comments: "interactions",
   likes: "interactions",
   friends: "interactions",
+  vacations: "vacations",
 };
 
 async function mutedCategories(tx: Tx, actor: AuthenticatedActor): Promise<Set<NotificationCategory>> {
@@ -95,6 +99,67 @@ async function mutedCategories(tx: Tx, actor: AuthenticatedActor): Promise<Set<N
 }
 
 type Draft = Omit<NotificationView, "ago" | "agoShort" | "unread"> & { read: boolean };
+
+/** Notificações calculadas: a leitura fica em `notification_reads`, pela chave. */
+const DERIVED = /^(announcement|survey|reminder|friend|friendok|vacreq|vacstep|vacdec|vaccancel|vacdone):[0-9a-f-]{36}$/;
+
+const shortDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const fullDate = (iso: string) => `${shortDate(iso)}/${iso.slice(0, 4)}`;
+const vacationRange = (n: Pick<VacationNotice, "startDate" | "endDate" | "days">) =>
+  `${n.startDate.slice(0, 4) === n.endDate.slice(0, 4) ? shortDate(n.startDate) : fullDate(n.startDate)} a ${fullDate(n.endDate)} (${n.days} ${n.days === 1 ? "dia" : "dias"})`;
+
+/** Texto do sino para cada aviso de férias. */
+function vacationDraft(n: VacationNotice): Draft {
+  const range = vacationRange(n);
+  const base = { key: n.key, category: "vacations" as const, context: "Férias", at: n.at, actors: [n.actor], thumbnail: null, read: false, primary: false };
+  switch (n.kind) {
+    case "awaiting":
+      return {
+        ...base,
+        title: "Férias aguardando sua aprovação",
+        lead: n.actor.name,
+        body: `pediu férias de ${range}.${n.other ? ` ${firstName(n.other)} já aprovou a etapa anterior.` : ""}${n.peopleTeam ? " Sem gestão cadastrada, a decisão é do time de Gente & Gestão." : ""}`,
+        href: "/gestao/ferias?aba=solicitacoes",
+        action: "Ver pedido",
+        primary: true,
+      };
+    case "step":
+      return {
+        ...base,
+        title: "Etapa das suas férias aprovada",
+        lead: n.actor.name,
+        body: `aprovou suas férias de ${range}.${n.other ? ` Agora o pedido está com ${n.other}.` : n.peopleTeam ? " Agora o pedido está com o time de Gente & Gestão." : ""}`,
+        href: "/ferias?aba=historico",
+        action: "Ver pedido",
+      };
+    case "approved":
+      return { ...base, title: "Suas férias foram aprovadas", lead: n.actor.name, body: `aprovou suas férias de ${range}. Boas férias!`, href: "/ferias?aba=historico", action: "Ver férias" };
+    case "rejected":
+      return {
+        ...base,
+        title: "Pedido de férias recusado",
+        lead: n.actor.name,
+        body: `recusou seu pedido de férias de ${range}.${n.note ? ` Motivo: “${excerpt(n.note, 120)}”` : ""}`,
+        href: "/ferias?aba=historico",
+        action: "Ver pedido",
+      };
+    case "cancelled":
+      return { ...base, title: "Suas férias foram canceladas", lead: n.actor.name, body: `cancelou suas férias de ${range}. Os dias voltaram ao seu saldo.`, href: "/ferias?aba=historico", action: "Ver histórico" };
+    case "outcome": {
+      const self = n.actor.name === n.owner.name;
+      const body =
+        n.outcome === "approved"
+          ? `deu a aprovação final às férias de ${n.owner.name} (${range}), que você aprovou.`
+          : n.outcome === "rejected"
+            ? `recusou as férias de ${n.owner.name} (${range}), que você tinha aprovado.`
+            : self
+              ? `cancelou o pedido de férias de ${range}, que você tinha aprovado.`
+              : `cancelou as férias de ${n.owner.name} (${range}).`;
+      const title = n.outcome === "approved" ? "Férias aprovadas na sua equipe" : n.outcome === "rejected" ? "Férias recusadas na sua equipe" : "Férias canceladas na sua equipe";
+      return { ...base, title, lead: n.actor.name, body, href: `/gestao/ferias/${n.owner.id}`, action: "Ver férias" };
+    }
+  }
+}
 
 /** Monta todas as notificações da pessoa (sem filtros de aba), da mais recente para a mais antiga. */
 async function collect(tx: Tx, actor: AuthenticatedActor, now: Date): Promise<NotificationView[]> {
@@ -346,8 +411,12 @@ async function collect(tx: Tx, actor: AuthenticatedActor, now: Date): Promise<No
     }
   }
 
+  if (!muted.has("vacations")) {
+    for (const n of await vacationNotices(tx, actor, since)) drafts.push(vacationDraft(n));
+  }
+
   // Leitura das calculadas.
-  const derivedKeys = drafts.filter((d) => /^(announcement|survey|reminder|friend|friendok):/.test(d.key)).map((d) => d.key);
+  const derivedKeys = drafts.filter((d) => DERIVED.test(d.key)).map((d) => d.key);
   const reads = derivedKeys.length
     ? new Set((await tx.select({ key: s.notificationReads.key }).from(s.notificationReads).where(and(eq(s.notificationReads.userId, actor.userId), inArray(s.notificationReads.key, derivedKeys)))).map((r) => r.key))
     : new Set<string>();
@@ -358,7 +427,7 @@ async function collect(tx: Tx, actor: AuthenticatedActor, now: Date): Promise<No
 }
 
 function countsOf(items: NotificationView[]): NotificationCounts {
-  const groups = { surveys: 0, announcements: 0, mentions: 0, interactions: 0 };
+  const groups = { surveys: 0, announcements: 0, mentions: 0, interactions: 0, vacations: 0 };
   for (const n of items) groups[SUMMARY_GROUP[n.category]] += 1;
   return { all: items.length, unread: items.filter((n) => n.unread).length, mentions: items.filter((n) => n.category === "mentions").length, groups };
 }
@@ -389,7 +458,6 @@ export async function countUnread(actor: AuthenticatedActor): Promise<number> {
   return withTenant(actor, async (tx) => (await collect(tx, actor, new Date())).filter((n) => n.unread).length);
 }
 
-const DERIVED = /^(announcement|survey|reminder|friend|friendok):[0-9a-f-]{36}$/;
 
 function splitKeys(keys: string[]) {
   return {

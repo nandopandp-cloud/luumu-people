@@ -137,6 +137,10 @@ test.describe("Férias", () => {
 
     await page.context().clearCookies();
     await signIn(page, "vanessa.correia@aurora.example");
+    // O sino avisa que o pedido está na vez dela.
+    await gotoHydrated(page, "/notificacoes");
+    await expect(page.getByText("Férias aguardando sua aprovação").first()).toBeVisible();
+    await expectAccessible(page);
     await gotoHydrated(page, "/gestao/ferias?aba=solicitacoes");
     const mine = page.getByRole("listitem").filter({ hasText: "Otávio Ferraz" }).filter({ hasText: br(start) });
     await expect(mine.getByText("Na sua vez")).toBeVisible();

@@ -849,3 +849,218 @@ export async function setHireDate(actor: AuthenticatedActor, userId: string, inp
     return { hireDate: input.hireDate };
   });
 }
+
+/* ----------------------------------------------------------- notificações */
+
+export type VacationNoticeKind = "awaiting" | "step" | "approved" | "rejected" | "cancelled" | "outcome";
+
+/** Um aviso de férias para o sino (montado em texto pela central de notificações). */
+export type VacationNotice = {
+  /** `vacreq|vacstep|vacdec|vaccancel|vacdone:<id>`. */
+  key: string;
+  kind: VacationNoticeKind;
+  at: Date;
+  /** Quem fez a ação (ou quem pediu, quando o pedido chega na vez de quem aprova). */
+  actor: { name: string; image: string | null };
+  /** Dono das férias (avisos para quem aprova). */
+  owner: { id: string; name: string };
+  startDate: string;
+  endDate: string;
+  days: number;
+  /** Etapa aprovada: com quem o pedido está agora. Na vez de quem aprova: quem já aprovou antes. */
+  other: string | null;
+  /** Desfecho (`outcome`) e recusa: situação final e o comentário. */
+  outcome: "approved" | "rejected" | "cancelled" | null;
+  note: string | null;
+  /** Sem gestão cadastrada: o G&G decide. */
+  peopleTeam: boolean;
+};
+
+type NoticeRow = {
+  id: string;
+  userId: string;
+  ownerName: string;
+  ownerImage: string | null;
+  startDate: string;
+  endDate: string;
+  days: number;
+  status: VacationEntryStatus;
+  source: "request" | "record";
+  createdAt: Date;
+  decidedAt: Date | null;
+  decidedById: string | null;
+  decidedByName: string | null;
+  decidedByImage: string | null;
+  decisionNote: string | null;
+  cancelledAt: Date | null;
+  cancelledById: string | null;
+  cancelledByName: string | null;
+  cancelledByImage: string | null;
+};
+
+const displayName = (alias: string) => sql.raw(`coalesce(nullif(${alias}p.preferred_name, ''), ${alias}.name)`);
+
+function noticeRowsSql(where: SQL): SQL {
+  return sql`
+    select v.id, v.user_id as "userId", ${displayName("o")} as "ownerName", o.image as "ownerImage",
+           v.start_date::text as "startDate", v.end_date::text as "endDate", v.days::int as days, v.status, v.source, v.created_at as "createdAt",
+           v.decided_at as "decidedAt", v.decided_by as "decidedById", ${displayName("d")} as "decidedByName", d.image as "decidedByImage", v.decision_note as "decisionNote",
+           v.cancelled_at as "cancelledAt", v.cancelled_by as "cancelledById", ${displayName("c")} as "cancelledByName", c.image as "cancelledByImage"
+    from vacation_requests v
+    join users o on o.id = v.user_id left join employee_profiles op on op.user_id = o.id
+    left join users d on d.id = v.decided_by left join employee_profiles dp on dp.user_id = d.id
+    left join users c on c.id = v.cancelled_by left join employee_profiles cp on cp.user_id = c.id
+    where ${where}
+    order by v.created_at desc
+    limit 100`;
+}
+
+const asDate = (d: Date | string | null) => (d ? new Date(d) : null);
+
+/**
+ * Avisos de férias da pessoa, calculados do estado atual (somem sozinhos quando a etapa é
+ * decidida ou o pedido é cancelado):
+ *  - para quem APROVA: pedidos em que a etapa da vez é dela (ou, no G&G, pedidos de quem não
+ *    tem gestão cadastrada);
+ *  - para quem PEDIU: cada etapa aprovada, a aprovação final, a recusa e o cancelamento feito
+ *    por outra pessoa;
+ *  - para quem APROVOU uma etapa: o desfecho (aprovado, recusado ou cancelado por outra pessoa).
+ * Pedido aprovado na hora (Head, Diretoria, C-level) não gera aviso.
+ */
+export async function vacationNotices(tx: Tx, actor: AuthenticatedActor, since: Date): Promise<VacationNotice[]> {
+  const notices: VacationNotice[] = [];
+  const range = (r: Pick<NoticeRow, "startDate" | "endDate" | "days">) => ({ startDate: r.startDate, endDate: r.endDate, days: r.days });
+  const norm = (r: NoticeRow): NoticeRow => ({ ...r, createdAt: new Date(r.createdAt), decidedAt: asDate(r.decidedAt), cancelledAt: asDate(r.cancelledAt) });
+
+  // 1. Na vez de quem aprova.
+  const approver = hasPermissionAnywhere(actor, "vacation.approve");
+  const coversNoManager = hasTenantWide(actor, "vacation.manage");
+  if (approver || coversNoManager) {
+    const scope = [
+      ...(approver ? [sql`v.user_id in ${teamTreeSql(actor.userId)}`] : []),
+      ...(coversNoManager ? [sql`not exists (select 1 from manager_relationships mr where mr.user_id = v.user_id and mr.valid_to is null)`] : []),
+    ];
+    const pending = rows<NoticeRow>(await tx.execute(noticeRowsSql(sql`v.status = 'pending' and v.source = 'request' and v.user_id <> ${actor.userId} and (${sql.join(scope, sql` or `)})`))).map(norm);
+    const info = await approvalInfo(tx, pending);
+    for (const r of pending) {
+      const i = info.get(r.id);
+      if (!i) continue;
+      const mine = i.next ? i.next.id === actor.userId : coversNoManager;
+      if (!mine) continue;
+      const last = i.steps.at(-1);
+      notices.push({
+        key: `vacreq:${r.id}`,
+        kind: "awaiting",
+        at: last ? last.createdAt : r.createdAt,
+        actor: { name: r.ownerName, image: r.ownerImage },
+        owner: { id: r.userId, name: r.ownerName },
+        ...range(r),
+        other: last ? last.approvedByName : null,
+        outcome: null,
+        note: null,
+        peopleTeam: !i.next,
+      });
+    }
+  }
+
+  // 2. Para quem pediu: etapas, decisão e cancelamento por outra pessoa.
+  const own = rows<NoticeRow>(
+    await tx.execute(
+      noticeRowsSql(
+        sql`v.user_id = ${actor.userId} and v.source = 'request' and not v.auto_approved and (
+          v.status = 'pending' or v.decided_at >= ${since} or v.cancelled_at >= ${since}
+          or exists (select 1 from vacation_approvals a where a.request_id = v.id and a.created_at >= ${since}))`,
+      ),
+    ),
+  ).map(norm);
+  const ownInfo = await approvalInfo(tx, own);
+  const stepMeta = new Map<string, { id: string; image: string | null }>();
+  if (own.length) {
+    const meta = rows<{ id: string; requestId: string; step: number; image: string | null }>(
+      await tx.execute(sql`
+        select a.id, a.request_id as "requestId", a.step::int as step, b.image
+        from vacation_approvals a join users b on b.id = a.approved_by
+        where a.request_id in (${sql.join(own.map((r) => sql`${r.id}`), sql`, `)})`),
+    );
+    for (const m of meta) stepMeta.set(`${m.requestId}:${m.step}`, { id: m.id, image: m.image });
+  }
+  for (const r of own) {
+    const i = ownInfo.get(r.id) ?? NO_APPROVAL;
+    const steps = i.steps.filter((st) => st.createdAt >= since);
+    // A última etapa de um pedido aprovado é a própria aprovação (aviso de decisão).
+    const intermediate = r.status === "approved" ? steps.filter((st) => st.step !== i.steps.length) : steps;
+    for (const [index, st] of intermediate.entries()) {
+      const after = i.steps.find((x) => x.step === st.step + 1);
+      const meta = stepMeta.get(`${r.id}:${st.step}`);
+      if (!meta) continue;
+      notices.push({
+        key: `vacstep:${meta.id}`,
+        kind: "step",
+        at: st.createdAt,
+        actor: { name: st.approvedByName, image: meta.image },
+        owner: { id: r.userId, name: r.ownerName },
+        ...range(r),
+        // Com quem ficou: a próxima etapa, se já aconteceu; senão, a pessoa da vez.
+        other: after ? (after.ownerName ?? after.approvedByName) : r.status === "pending" && index === intermediate.length - 1 ? (i.next?.name ?? null) : null,
+        outcome: null,
+        note: null,
+        peopleTeam: r.status === "pending" && !after && !i.next,
+      });
+    }
+    if ((r.status === "approved" || r.status === "rejected") && r.decidedById && r.decidedById !== actor.userId && r.decidedAt && r.decidedAt >= since) {
+      notices.push({
+        key: `vacdec:${r.id}`,
+        kind: r.status,
+        at: r.decidedAt,
+        actor: { name: r.decidedByName ?? "", image: r.decidedByImage },
+        owner: { id: r.userId, name: r.ownerName },
+        ...range(r),
+        other: null,
+        outcome: r.status,
+        note: r.decisionNote,
+        peopleTeam: false,
+      });
+    }
+    if (r.status === "cancelled" && r.cancelledById && r.cancelledById !== actor.userId && r.cancelledAt && r.cancelledAt >= since) {
+      notices.push({
+        key: `vaccancel:${r.id}`,
+        kind: "cancelled",
+        at: r.cancelledAt,
+        actor: { name: r.cancelledByName ?? "", image: r.cancelledByImage },
+        owner: { id: r.userId, name: r.ownerName },
+        ...range(r),
+        other: null,
+        outcome: "cancelled",
+        note: null,
+        peopleTeam: false,
+      });
+    }
+  }
+
+  // 3. Para quem aprovou uma etapa: o desfecho, quando decidido por outra pessoa.
+  const approved = rows<NoticeRow>(
+    await tx.execute(
+      noticeRowsSql(
+        sql`v.user_id <> ${actor.userId} and exists (select 1 from vacation_approvals a where a.request_id = v.id and a.approved_by = ${actor.userId}) and (
+          (v.status in ('approved', 'rejected') and v.decided_at >= ${since} and v.decided_by <> ${actor.userId})
+          or (v.status = 'cancelled' and v.cancelled_at >= ${since} and v.cancelled_by <> ${actor.userId}))`,
+      ),
+    ),
+  ).map(norm);
+  for (const r of approved) {
+    const cancelled = r.status === "cancelled";
+    notices.push({
+      key: `vacdone:${r.id}`,
+      kind: "outcome",
+      at: (cancelled ? r.cancelledAt : r.decidedAt)!,
+      actor: cancelled ? { name: r.cancelledByName ?? "", image: r.cancelledByImage } : { name: r.decidedByName ?? "", image: r.decidedByImage },
+      owner: { id: r.userId, name: r.ownerName },
+      ...range(r),
+      other: null,
+      outcome: r.status === "pending" ? null : (r.status as "approved" | "rejected" | "cancelled"),
+      note: null,
+      peopleTeam: false,
+    });
+  }
+  return notices;
+}

@@ -17,6 +17,10 @@ import { organizations } from "./tenancy";
  *    `notification_reads`, pela chave do item (`announcement:<id>`…).
  *  - GRAVADAS para quem recebe (menção, resposta, curtida em comentário), em
  *    `notifications`. A leitura volta a conferir se a pessoa ainda vê o comunicado.
+ *  - FÉRIAS (calculadas, de `vacation_requests` e `vacation_approvals`): pedido na vez
+ *    de quem aprova (`vacreq:`), etapa aprovada (`vacstep:`), decisão (`vacdec:`) e
+ *    cancelamento por outra pessoa (`vaccancel:`) para quem pediu, e o desfecho para
+ *    quem aprovou uma etapa (`vacdone:`). Ver docs/vacations.md.
  *
  * Nenhuma notificação envolve resposta de pesquisa (docs/anonymous-surveys.md):
  * as de pesquisa usam só o convite da própria pessoa.
@@ -64,12 +68,12 @@ export const notificationReads = pgTable(
   (t) => [
     primaryKey({ name: "notification_reads_pk", columns: [t.tenantId, t.userId, t.key] }),
     foreignKey({ name: "notification_reads_user_fk", columns: [t.tenantId, t.userId], foreignColumns: [users.tenantId, users.id] }),
-    check("notification_reads_key_format", sql`${t.key} ~ '^(announcement|survey|reminder|friend|friendok|follow):[0-9a-f-]{36}$'`),
+    check("notification_reads_key_format", sql`${t.key} ~ '^(announcement|survey|reminder|friend|friendok|follow|vacreq|vacstep|vacdec|vaccancel|vacdone):[0-9a-f-]{36}$'`),
   ],
 );
 
 /** Categorias que a pessoa pode silenciar (preferências). */
-export const NOTIFICATION_CATEGORIES = ["surveys", "reminders", "announcements", "mentions", "comments", "likes", "friends"] as const;
+export const NOTIFICATION_CATEGORIES = ["surveys", "reminders", "announcements", "mentions", "comments", "likes", "friends", "vacations"] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
 export const notificationPreferences = pgTable(
@@ -83,6 +87,6 @@ export const notificationPreferences = pgTable(
   (t) => [
     primaryKey({ name: "notification_preferences_pk", columns: [t.tenantId, t.userId] }),
     foreignKey({ name: "notification_preferences_user_fk", columns: [t.tenantId, t.userId], foreignColumns: [users.tenantId, users.id] }),
-    check("notification_preferences_muted_known", sql`${t.muted} <@ array['surveys', 'reminders', 'announcements', 'mentions', 'comments', 'likes', 'friends']::text[]`),
+    check("notification_preferences_muted_known", sql`${t.muted} <@ array['surveys', 'reminders', 'announcements', 'mentions', 'comments', 'likes', 'friends', 'vacations']::text[]`),
   ],
 );

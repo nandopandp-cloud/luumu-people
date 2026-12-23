@@ -760,7 +760,7 @@ erDiagram
 ```
 
 - **Gravadas** (`notifications`): interações entre pessoas, uma linha por destinatário. Nunca para si mesmo (CHECK) e idempotentes (único por destinatário, tipo, comentário e ator).
-- **Calculadas** na leitura (novo comunicado, nova pesquisa, lembrete, pedido de amizade e amizade aceita): vêm das tabelas de origem e só a leitura é gravada, em `notification_reads`, pela chave `<tipo>:<uuid>`.
+- **Calculadas** na leitura (novo comunicado, nova pesquisa, lembrete, pedido de amizade e amizade aceita, e férias — pedido na vez de quem aprova, etapa, decisão, cancelamento e desfecho, categoria `vacations`): vêm das tabelas de origem e só a leitura é gravada, em `notification_reads`, pela chave `<tipo>:<uuid>`.
 - Nenhuma notificação envolve resposta de pesquisa: as de pesquisa usam só o convite da própria pessoa.
 
 ## Pesquisas (core)
@@ -867,7 +867,7 @@ erDiagram
 | Conquistas de desenvolvimento | cada nível de proficiência inédito numa competência, calculado sobre as avaliações |
 | Sugestões de conteúdo no desenvolvimento | cursos e trilhas publicados cuja categoria ou título cita uma competência ainda abaixo do esperado, excluindo o que a pessoa já concluiu |
 | Progresso da matrícula | calculado de `lesson_progress` a cada aula concluída e materializado em `enrollments.progress_pct`/`status`; ao chegar a 100% é emitido o certificado |
-| Notificações de comunicado, pesquisa, lembrete e amizade | calculadas na leitura a partir das tabelas de origem; só a leitura é gravada |
+| Notificações de comunicado, pesquisa, lembrete, amizade e férias | calculadas na leitura a partir das tabelas de origem; só a leitura é gravada |
 | Períodos de férias, saldo, prazo, "a vencer" e "vencidas" | da data de admissão e das partes pendentes/aprovadas em `vacation_requests` (`src/lib/vacations.ts`) |
 | Lotação e gestor "atuais" | o registro com `valid_to` nulo |
 | Público de comunicado e pesquisa | lotação atual na área ou em subárea dela |

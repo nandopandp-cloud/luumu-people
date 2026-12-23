@@ -9,6 +9,7 @@ import * as peersRoute from "@/app/api/v1/vacations/peers/route";
 import * as teamRoute from "@/app/api/v1/vacations/team/route";
 import { addDays, todayInBrazil, weekday } from "@/lib/vacations";
 import { resolveActor } from "@/server/auth/session";
+import { listNotifications, markNotifications, setNotificationPreferences } from "@/server/modules/notifications/service";
 import { getTeamCalendar, getVacationOverview, listTeamVacations } from "@/server/modules/vacations/service";
 import { headersWith, signIn } from "../support/auth";
 import { expectDbError, testDatabase, userOf } from "../support/db";
@@ -311,6 +312,40 @@ describe("controle de férias", () => {
     expect((await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("daniela"), params: { requestId: id }, body: { decision: "approve" } })).status).toBe(403);
     const rejected = await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("andre"), params: { requestId: id }, body: { decision: "reject", note: "Fechamento do trimestre" } });
     expect(rejected.json.status).toBe("rejected");
+  });
+
+  it("sino: quem aprova é avisado na sua vez; quem pediu e quem aprovou acompanham etapas e desfecho", async () => {
+    const inbox = async (key: string) => (await listNotifications(await actorOf(key), { categories: ["vacations"], limit: 100 })).items;
+    const simone = await getVacationOverview(await actorOf("simone"));
+    const res = await call(vacationsRoute.POST, { path: "/x", method: "POST", cookie: await cookie("simone"), body: { startDate: monday(addDays(today, 90)), days: simone.debitPeriod!.availableDays } });
+    const id = res.json.id as string;
+
+    const vanessa = await inbox("vanessa");
+    expect(vanessa.find((n) => n.key === `vacreq:${id}`)).toMatchObject({ title: "Férias aguardando sua aprovação", lead: "Simone Batista", unread: true, href: "/gestao/ferias?aba=solicitacoes", primary: true });
+    // Ainda não é a vez da diretoria.
+    expect((await inbox("fabio")).some((n) => n.key === `vacreq:${id}`)).toBe(false);
+
+    await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("vanessa"), params: { requestId: id }, body: { decision: "approve" } });
+    expect((await inbox("vanessa")).some((n) => n.key === `vacreq:${id}`)).toBe(false);
+    const fabio = (await inbox("fabio")).find((n) => n.key === `vacreq:${id}`);
+    expect(fabio?.body).toMatch(/Vanessa já aprovou a etapa anterior/);
+    const step = (await inbox("simone")).find((n) => n.key.startsWith("vacstep:"));
+    expect(step).toMatchObject({ title: "Etapa das suas férias aprovada", lead: "Vanessa Correia" });
+    expect(step!.body).toMatch(/Agora o pedido está com Fábio Monteiro/);
+
+    await call(decisionRoute.POST, { path: "/x", method: "POST", cookie: await cookie("fabio"), params: { requestId: id }, body: { decision: "reject", note: "Fechamento contábil" } });
+    expect((await inbox("fabio")).some((n) => n.key === `vacreq:${id}`)).toBe(false);
+    const decision = (await inbox("simone")).find((n) => n.key === `vacdec:${id}`);
+    expect(decision).toMatchObject({ title: "Pedido de férias recusado", lead: "Fábio Monteiro", unread: true });
+    expect(decision!.body).toMatch(/Motivo: “Fechamento contábil”/);
+    expect((await inbox("vanessa")).find((n) => n.key === `vacdone:${id}`)).toMatchObject({ title: "Férias recusadas na sua equipe", lead: "Fábio Monteiro" });
+
+    // Lida e silenciada como as demais notificações.
+    await markNotifications(await actorOf("simone"), [`vacdec:${id}`], true);
+    expect((await inbox("simone")).find((n) => n.key === `vacdec:${id}`)!.unread).toBe(false);
+    await setNotificationPreferences(await actorOf("simone"), ["vacations"]);
+    expect((await listNotifications(await actorOf("simone"), { limit: 100 })).items.some((n) => n.category === "vacations")).toBe(false);
+    await setNotificationPreferences(await actorOf("simone"), []);
   });
 
   it("sem gestão cadastrada (e fora da liderança), o G&G decide", async () => {

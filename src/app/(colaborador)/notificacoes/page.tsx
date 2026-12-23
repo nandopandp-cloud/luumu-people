@@ -1,4 +1,4 @@
-import { AtSign, BarChart3, Bell, BellRing, Heart, Megaphone } from "lucide-react";
+import { AtSign, BarChart3, Bell, BellRing, Heart, Megaphone, TreePalm } from "lucide-react";
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { cache, Suspense } from "react";
@@ -180,6 +180,7 @@ async function Aside({ searchParams }: { searchParams: SP }) {
             {[
               { label: "Pesquisas", count: counts.groups.surveys, icon: BarChart3, tile: "bg-purple-100 text-purple-600" },
               { label: "Comunicados", count: counts.groups.announcements, icon: Megaphone, tile: "bg-green-100 text-green-700" },
+              { label: "Férias", count: counts.groups.vacations, icon: TreePalm, tile: "bg-blue-100 text-blue-700" },
               { label: "Menções", count: counts.groups.mentions, icon: AtSign, tile: "bg-purple-100 text-purple-600" },
               { label: "Interações", count: counts.groups.interactions, icon: Heart, tile: "bg-pink-100 text-red-500", filled: true },
             ].map(({ label, count, icon: Icon, tile, filled }) => (

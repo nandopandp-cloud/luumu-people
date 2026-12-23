@@ -1,0 +1,4 @@
+ALTER TABLE "notification_preferences" DROP CONSTRAINT "notification_preferences_muted_known";--> statement-breakpoint
+ALTER TABLE "notification_reads" DROP CONSTRAINT "notification_reads_key_format";--> statement-breakpoint
+ALTER TABLE "notification_preferences" ADD CONSTRAINT "notification_preferences_muted_known" CHECK ("notification_preferences"."muted" <@ array['surveys', 'reminders', 'announcements', 'mentions', 'comments', 'likes', 'friends', 'vacations']::text[]);--> statement-breakpoint
+ALTER TABLE "notification_reads" ADD CONSTRAINT "notification_reads_key_format" CHECK ("notification_reads"."key" ~ '^(announcement|survey|reminder|friend|friendok|follow|vacreq|vacstep|vacdec|vaccancel|vacdone):[0-9a-f-]{36}$');

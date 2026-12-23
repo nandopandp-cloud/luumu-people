@@ -42,7 +42,17 @@ A situação da pessoa é a mais urgente entre os períodos (vencidas > a vencer
    - **Cada etapa** é uma linha de `vacation_approvals` (de quem era a etapa, quem aprovou, comentário). A última também grava a decisão no pedido (`decided_by`). A cadeia é recalculada pela hierarquia atual: se a gestão mudar no meio, a nova pessoa aprova a etapa dela.
    - **G&G e Administrador** (`vacation.manage` na empresa toda) **cobrem** a etapa da vez (ausências): a aprovação conta como a etapa daquela pessoa ("aprovou no lugar de…") e o pedido segue para a próxima — o G&G não pula a gerência.
    - **Recusar** encerra o pedido em qualquer etapa. Ninguém decide as próprias férias.
-   - Na gestão (`/gestao/ferias`, aba Pedidos em análise), os pedidos **na sua vez** vêm primeiro, marcados, e o indicador mostra quantos são. Ainda **não há notificação** (sino ou e-mail) de pedido novo: quem aprova acompanha pela aba.
+   - Na gestão (`/gestao/ferias`, aba Pedidos em análise), os pedidos **na sua vez** vêm primeiro, marcados, e o indicador mostra quantos são.
+
+**Notificações no sino** (categoria **Férias**, calculadas do estado atual em `vacationNotices`; quem quiser silencia nas preferências). Não há e-mail.
+
+| Quem recebe | Quando | Some quando |
+|---|---|---|
+| Quem aprova (a pessoa da etapa; no G&G, pedidos de quem não tem gestão cadastrada) | o pedido chega na vez dela — na criação ou depois da etapa anterior ("Fulana já aprovou a etapa anterior") | a etapa é decidida ou o pedido é cancelado |
+| Quem pediu | cada etapa aprovada (com quem o pedido está agora), a aprovação final, a recusa (com o motivo) e o cancelamento feito por outra pessoa | 30 dias depois |
+| Quem aprovou uma etapa | o desfecho decidido por outra pessoa: aprovação final, recusa ou cancelamento | 30 dias depois |
+
+Pedido aprovado na hora (Head, Diretoria, C-level) não gera aviso. Ninguém é avisado da própria ação.
 3. **Cancelar.** A pessoa cancela o próprio pedido enquanto está em análise (a gestão direta e quem está na vez também); a gestão direta ou quem deu a aprovação final cancela férias aprovadas antes do início; o G&G cancela a qualquer tempo (correção). Os dias voltam ao saldo.
 4. **Lançar (gestão direta ou G&G, `/gestao/ferias/[userId]`).** Para migrar o histórico da planilha ou registrar férias acertadas fora da plataforma: escolhe o período aquisitivo, e o lançamento entra **aprovado** em nome de quem lançou. Só valem datas, saldo e sobreposição (o histórico pode não seguir as regras de pedido). A gestão indireta não lança. Nunca para si.
 
@@ -80,6 +90,6 @@ Fora do escopo, 404. Na gestão (`/gestao/ferias`), quem lidera abre em **Meus t
 
 ## Próximos passos
 
-- Notificar quem está na vez de um pedido novo (e a cada etapa) e a pessoa da decisão (sino e e-mail).
+- E-mail para quem está na vez de aprovar (o sino já avisa).
 - Calendário de feriados por empresa/localidade.
 - Exportação CSV (`reports.export`) e importação em lote do histórico da planilha.
