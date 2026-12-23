@@ -61,8 +61,11 @@ function downloadIcs(month: string, entries: CalendarEntry[], names: Map<string,
 
 type Highlight = "vacation" | "holiday" | "weekend" | null;
 
-/** Cartão da faixa: quem, quantos dias, período, retorno, andamento e quem sai junto. */
-function EntryCard({ entry, member, together, today }: { entry: CalendarEntry; member: CalendarMember; together: string[]; today: string }) {
+/**
+ * Cartão da faixa: quem, quantos dias, período, retorno, andamento e quem sai junto.
+ * Também usado no mapa anual da gestão, onde `pending` marca o pedido ainda em análise.
+ */
+export function EntryCard({ entry, member, together, today, pending = false }: { entry: CalendarEntry; member: CalendarMember; together: string[]; today: string; pending?: boolean }) {
   const ongoing = entry.startDate <= today && today <= entry.endDate;
   const upcoming = entry.startDate > today;
   const total = daysBetween(entry.startDate, entry.endDate) + 1;
@@ -81,7 +84,7 @@ function EntryCard({ entry, member, together, today }: { entry: CalendarEntry; m
         <p className="text-neutral-700">
           <span className="text-h2 font-bold leading-none tracking-[-0.02em] text-purple-600">{entry.days}</span> {entry.days === 1 ? "dia" : "dias"} de férias
         </p>
-        <Badge tone={ongoing ? "purple" : upcoming ? "blue" : "green"}>{ongoing ? "Em férias agora" : upcoming ? "Agendada" : "Concluída"}</Badge>
+        {pending ? <Badge tone="orange">Em análise</Badge> : <Badge tone={ongoing ? "purple" : upcoming ? "blue" : "green"}>{ongoing ? "Em férias agora" : upcoming ? "Agendada" : "Concluída"}</Badge>}
       </div>
       <dl className="mt-3 space-y-2 rounded-lg bg-neutral-50 p-3 text-caption">
         <div className="flex items-center gap-2">
@@ -101,7 +104,7 @@ function EntryCard({ entry, member, together, today }: { entry: CalendarEntry; m
           </dd>
         </div>
       </dl>
-      {ongoing ? (
+      {ongoing && !pending ? (
         <div className="mt-3">
           <div className="h-1.5 overflow-hidden rounded-full bg-purple-100">
             <div className="h-full origin-left animate-grow-x rounded-full bg-purple-500" style={{ width: `${(elapsed / total) * 100}%` }} />
@@ -112,7 +115,7 @@ function EntryCard({ entry, member, together, today }: { entry: CalendarEntry; m
         </div>
       ) : (
         <p className="mt-3 text-caption text-neutral-600">
-          {upcoming ? `Começa ${daysBetween(today, entry.startDate) === 1 ? "amanhã" : `em ${plural(daysBetween(today, entry.startDate), "dia", "dias")}`}` : `Terminou há ${plural(daysBetween(entry.endDate, today), "dia", "dias")}`}
+          {pending && !upcoming ? "Aguardando aprovação" : upcoming ? `Começa ${daysBetween(today, entry.startDate) === 1 ? "amanhã" : `em ${plural(daysBetween(today, entry.startDate), "dia", "dias")}`}` : `Terminou há ${plural(daysBetween(entry.endDate, today), "dia", "dias")}`}
         </p>
       )}
       {together.length ? (

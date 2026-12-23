@@ -109,6 +109,10 @@ test.describe("Férias", () => {
     await gotoHydrated(page, "/gestao/ferias");
     await page.getByRole("link", { name: "Mapa de férias" }).click();
     await expect(page.getByRole("heading", { name: /^Mapa de férias de \d{4}$/ })).toBeVisible();
+    // O mesmo cartão do calendário do time ao passar o mouse numa faixa do mapa.
+    await page.getByRole("list", { name: /^Férias por pessoa em / }).getByRole("button").first().hover();
+    await expect(page.getByRole("tooltip")).toContainText(/dias? de férias/);
+    await page.mouse.move(0, 0);
     await expectAccessible(page);
 
     await gotoHydrated(page, "/gestao/ferias");

@@ -11,10 +11,12 @@ import { EmptyState } from "@/design-system/components/empty-state";
 import { Input } from "@/design-system/components/field";
 import { Select } from "@/design-system/components/select";
 import { Table, Td, Th, THead, Tr } from "@/design-system/components/table";
+import { RichTooltip, TooltipGroup } from "@/design-system/components/tooltip";
 import { cn } from "@/design-system/cn";
 import type { TeamVacationEntry, TeamVacationMember } from "@/server/modules/vacations/service";
 import { CancelVacationButton, DecisionButtons } from "./actions";
 import { ApprovalSteps } from "./approval";
+import { EntryCard } from "./team-calendar";
 import { brDate, dateRange, deadlineText, PERIOD_STATUS, plural, REQUEST_STATUS } from "./labels";
 
 const PAGE = 20;
@@ -245,7 +247,7 @@ const dayIndex = (iso: string, year: number) => Math.round((Date.parse(`${iso}T0
  * faixa por parte de férias. Aprovadas em verde, em análise em amarelo
  * tracejado — e cada faixa tem o texto completo para leitores de tela.
  */
-type MapMember = Pick<TeamVacationMember, "id" | "name"> & { applicable?: boolean };
+type MapMember = Pick<TeamVacationMember, "id" | "name" | "image" | "position" | "isSelf"> & { applicable?: boolean };
 type MapEntry = Pick<TeamVacationEntry, "id" | "userId" | "startDate" | "endDate" | "days" | "status">;
 
 /** Mapa anual (quem sai quando). Recebe só o necessário: a visão dos colegas não leva saldo nem pedidos. */
@@ -269,6 +271,7 @@ export function VacationMap({
   const [year, setYear] = useState(currentYear);
   const [query, setQuery] = useState("");
   const [onlyWithVacation, setOnlyWithVacation] = useState(true);
+  const [hoverEntry, setHoverEntry] = useState<string | null>(null);
   const length = dayIndex(`${year + 1}-01-01`, year);
   const from = `${year}-01-01`;
   const to = `${year}-12-31`;
@@ -278,6 +281,14 @@ export function VacationMap({
   const q = normalize(query.trim());
   const rows = members.filter((m) => m.applicable !== false && (!onlyWithVacation || byUser.has(m.id)) && (!q || normalize(m.name).includes(q)));
   const todayLeft = today.startsWith(String(year)) ? (dayIndex(today, year) / length) * 100 : null;
+  const names = new Map(members.map((m) => [m.id, m.name]));
+  const overlaps = (a: MapEntry, b: MapEntry) => a.startDate <= b.endDate && b.startDate <= a.endDate;
+  const clip = (e: MapEntry) => ({ start: Math.max(0, dayIndex(e.startDate, year)), end: Math.min(length - 1, dayIndex(e.endDate, year)) });
+  // Faixa em foco: as outras esmaecem, quem sai ao mesmo tempo ganha contorno laranja e o período fica marcado no mapa todo.
+  const hovered = hoverEntry ? (inYear.find((e) => e.id === hoverEntry) ?? null) : null;
+  const sameTime = new Set(hovered ? inYear.filter((e) => e.userId !== hovered.userId && overlaps(e, hovered)).map((e) => e.id) : []);
+  const band = hovered ? clip(hovered) : null;
+  const bandMonths = hovered ? new Set(MONTHS.map((_, i) => i).filter((i) => `${year}-${String(i + 1).padStart(2, "0")}-01` <= hovered.endDate && hovered.startDate <= `${year}-${String(i + 1).padStart(2, "0")}-31`)) : null;
 
   return (
     <Card className="p-5 sm:p-6">
@@ -311,24 +322,36 @@ export function VacationMap({
       {rows.length === 0 ? (
         <EmptyState compact title="Nenhuma férias neste ano" description="Troque o ano ou mostre todas as pessoas." />
       ) : (
+        <TooltipGroup>
         <div className="-mx-6 overflow-x-auto px-6">
           <div className="min-w-[760px]">
             <div className="grid grid-cols-[180px_minmax(0,1fr)] border-b border-line pb-2">
               <span className="text-caption font-semibold uppercase tracking-wide text-neutral-500">Pessoa</span>
               <div className="grid grid-cols-12 text-caption font-semibold uppercase tracking-wide text-neutral-500">
-                {MONTHS.map((m) => (
-                  <span key={m} className="border-l border-line pl-1.5">
+                {MONTHS.map((m, i) => (
+                  <span key={m} className={cn("border-l border-line pl-1.5 transition-colors duration-200", bandMonths?.has(i) && "text-purple-700")}>
                     {m}
                   </span>
                 ))}
               </div>
             </div>
-            <ul aria-label={`Férias por pessoa em ${year}`}>
-              {rows.map((m) => {
+            <div className="relative">
+            {band ? (
+              <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 left-[180px]">
+                <span
+                  key={hovered!.id}
+                  className="absolute inset-y-0 origin-left animate-grow-x border-x-2 border-dashed border-purple-300 bg-purple-100/40"
+                  style={{ left: `${(band.start / length) * 100}%`, width: `max(${((band.end - band.start + 1) / length) * 100}%, 6px)` }}
+                />
+              </div>
+            ) : null}
+            <ul aria-label={`Férias por pessoa em ${year}`} className="relative">
+              {rows.map((m, row) => {
                 const mine = (byUser.get(m.id) ?? []).sort((a, b) => a.startDate.localeCompare(b.startDate));
+                const focused = hovered?.userId === m.id;
                 return (
-                  <li key={m.id} className="grid grid-cols-[180px_minmax(0,1fr)] items-center border-b border-line py-2 last:border-b-0">
-                    <span className="truncate pr-3 text-body-sm font-medium text-neutral-900">{m.name}</span>
+                  <li key={m.id} className={cn("group grid grid-cols-[180px_minmax(0,1fr)] items-center border-b border-line py-2 transition-colors duration-200 last:border-b-0 hover:bg-purple-50/40", focused && "bg-purple-50/60")}>
+                    <span className={cn("truncate pr-3 text-body-sm font-medium text-neutral-900 transition-colors group-hover:text-purple-700", focused && "text-purple-700")}>{m.name}</span>
                     <div className="relative h-7 rounded-md bg-neutral-50">
                       <div aria-hidden className="absolute inset-0 grid grid-cols-12">
                         {MONTHS.map((month) => (
@@ -337,22 +360,30 @@ export function VacationMap({
                       </div>
                       {todayLeft !== null ? <span aria-hidden className="absolute inset-y-0 w-0.5 bg-purple-500" style={{ left: `${todayLeft}%` }} /> : null}
                       {mine.length === 0 ? <span className="sr-only">Sem férias em {year}</span> : null}
-                      {mine.map((e) => {
-                        const start = Math.max(0, dayIndex(e.startDate, year));
-                        const end = Math.min(length - 1, dayIndex(e.endDate, year));
+                      {mine.map((e, i) => {
+                        const { start, end } = clip(e);
                         const label = `${m.name}: ${dateRange(e.startDate, e.endDate)}, ${plural(e.days, "dia", "dias")}, ${REQUEST_STATUS[e.status].label.toLowerCase()}`;
+                        const isHovered = hovered?.id === e.id;
+                        const together = [...new Set(inYear.filter((o) => o.userId !== e.userId && overlaps(o, e)).map((o) => names.get(o.userId) ?? ""))];
                         return (
-                          <span
-                            key={e.id}
-                            title={label}
-                            className={cn(
-                              "absolute top-1 bottom-1 min-w-1.5 rounded-full",
-                              e.status === "approved" ? "bg-green-500" : "border-2 border-dashed border-orange-500 bg-yellow-100",
-                            )}
-                            style={{ left: `${(start / length) * 100}%`, width: `${((end - start + 1) / length) * 100}%` }}
-                          >
-                            <span className="sr-only">{label}</span>
-                          </span>
+                          <RichTooltip key={e.id} align="start" className="w-80" content={<EntryCard entry={e} member={m} together={together} today={today} pending={e.status === "pending"} />}>
+                            <button
+                              type="button"
+                              aria-label={label}
+                              onMouseEnter={() => setHoverEntry(e.id)}
+                              onMouseLeave={() => setHoverEntry(null)}
+                              onFocus={() => setHoverEntry(e.id)}
+                              onBlur={() => setHoverEntry(null)}
+                              className={cn(
+                                "absolute top-1 bottom-1 min-w-1.5 origin-left animate-grow-x cursor-default rounded-full [animation-fill-mode:backwards] transition-[background-color,opacity,box-shadow,transform] duration-200 ease-out-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500",
+                                e.status === "approved" ? (isHovered ? "bg-green-600" : "bg-green-500") : "border-2 border-dashed border-orange-500 bg-yellow-100",
+                                isHovered && "-translate-y-0.5 scale-y-110 shadow-md",
+                                sameTime.has(e.id) && "ring-2 ring-orange-500/70 ring-offset-1",
+                                hovered && !isHovered && !sameTime.has(e.id) && "opacity-40",
+                              )}
+                              style={{ left: `${(start / length) * 100}%`, width: `${((end - start + 1) / length) * 100}%`, animationDelay: `${80 + (row + i) * 30}ms` }}
+                            />
+                          </RichTooltip>
                         );
                       })}
                     </div>
@@ -360,8 +391,10 @@ export function VacationMap({
                 );
               })}
             </ul>
+            </div>
           </div>
         </div>
+        </TooltipGroup>
       )}
     </Card>
   );
