@@ -4,6 +4,7 @@ import {
   Bike,
   BookOpen,
   Boxes,
+  Brush,
   Camera,
   ChartColumn,
   ChefHat,
@@ -11,12 +12,17 @@ import {
   CodeXml,
   Coffee,
   Crown,
+  Dices,
+  Disc3,
+  Drama,
   Dumbbell,
+  Flower2,
   Footprints,
   Gamepad2,
   GraduationCap,
   HandHeart,
   HeartPulse,
+  Landmark,
   Languages,
   Lightbulb,
   MessageCircle,
@@ -26,14 +32,20 @@ import {
   PawPrint,
   PenLine,
   Plane,
+  Podcast,
+  Rocket,
+  Scissors,
+  Shirt,
+  Sprout,
+  TreePalm,
   type LucideIcon,
 } from "lucide-react";
 import { Tooltip } from "@/design-system/components/tooltip";
 import { cn } from "@/design-system/cn";
-import { interestOf, type InterestTone } from "@/lib/interests";
+import { interestOf, type InterestKey, type InterestTone } from "@/lib/interests";
 
 /** Ícone de cada interesse do catálogo (src/lib/interests.ts). */
-const ICONS: Record<string, LucideIcon> = {
+const ICONS: Record<InterestKey, LucideIcon> = {
   design: Palette,
   tecnologia: CodeXml,
   dados: ChartColumn,
@@ -42,21 +54,33 @@ const ICONS: Record<string, LucideIcon> = {
   comunicacao: MessageCircle,
   educacao: GraduationCap,
   inovacao: Lightbulb,
+  empreendedorismo: Rocket,
   leitura: BookOpen,
   escrita: PenLine,
   idiomas: Languages,
   musica: Music,
+  arte: Brush,
+  teatro: Drama,
+  danca: Disc3,
+  museus: Landmark,
   fotografia: Camera,
   cinema: Clapperboard,
+  podcasts: Podcast,
   games: Gamepad2,
+  "jogos-de-tabuleiro": Dices,
+  artesanato: Scissors,
+  moda: Shirt,
   esportes: Dumbbell,
   corrida: Footprints,
   ciclismo: Bike,
   natureza: Mountain,
+  praia: TreePalm,
+  jardinagem: Flower2,
   viagens: Plane,
   culinaria: ChefHat,
   cafe: Coffee,
   "bem-estar": HeartPulse,
+  sustentabilidade: Sprout,
   voluntariado: HandHeart,
   pets: PawPrint,
 };
@@ -73,7 +97,7 @@ export const TONE: Record<InterestTone, string> = {
 
 /** Ícone do interesse (decorativo). */
 export function InterestGlyph({ interest, className }: { interest: string; className?: string }) {
-  const Icon = ICONS[interest] ?? Lightbulb;
+  const Icon = ICONS[interest as InterestKey] ?? Lightbulb;
   return <Icon aria-hidden className={className} />;
 }
 
