@@ -7,6 +7,7 @@ import { Alert, Skeleton } from "@/design-system/components/feedback";
 import { LinkTabs } from "@/design-system/components/link-tabs";
 import { cn } from "@/design-system/cn";
 import { PendingRequests, VacationMap, VacationTeamTable } from "@/features/vacations/team";
+import { TeamCalendar } from "@/features/vacations/team-calendar";
 import { requirePermission } from "@/server/dal";
 import { listTeamVacations } from "@/server/modules/vacations/service";
 
@@ -55,11 +56,13 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
   });
   const raw = first(sp.aba);
   const tab: Tab = TABS.some((t) => t.value === raw) ? (raw as Tab) : "visao-geral";
+  /** Mapa: calendário do mês (padrão) ou o ano inteiro. */
+  const view = first(sp.visao) === "ano" ? "ano" : "mes";
   const onlyWithoutHireDate = first(sp.filtro) === "sem-admissao";
-  /** Link que preserva escopo, área e aba (troca só o que for passado). */
-  const href = (next: { aba?: string | null; escopo?: string | null; area?: string | null; filtro?: string | null }) => {
+  /** Link que preserva escopo, área, aba e visão do mapa (troca só o que for passado). */
+  const href = (next: { aba?: string | null; escopo?: string | null; area?: string | null; filtro?: string | null; visao?: string | null }) => {
     const params = new URLSearchParams();
-    const state = { aba: tab === "visao-geral" ? null : tab, escopo: team.canSwitchScope ? team.scope : null, area: team.orgUnitId, filtro: null as string | null, ...next };
+    const state = { aba: tab === "visao-geral" ? null : tab, escopo: team.canSwitchScope ? team.scope : null, area: team.orgUnitId, filtro: null as string | null, visao: view === "ano" ? view : null, ...next };
     for (const [key, value] of Object.entries(state)) if (value) params.set(key, value);
     const query = params.toString();
     return (query ? `/gestao/ferias?${query}` : "/gestao/ferias") as Route;
@@ -127,7 +130,33 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/gestao/fer
         <VacationTeamTable key={`${team.scope}-${team.orgUnitId}-${onlyWithoutHireDate}`} members={team.members} today={team.today} initialFilter={onlyWithoutHireDate ? "sem-admissao" : "todos"} />
       ) : null}
       {tab === "solicitacoes" ? <PendingRequests requests={team.pending} /> : null}
-      {tab === "mapa" ? <VacationMap members={team.members} entries={team.calendar} today={team.today} /> : null}
+      {tab === "mapa" ? (
+        <div className="space-y-4">
+          <LinkTabs
+            size="sm"
+            label="Visão do mapa"
+            current={view}
+            items={[
+              { value: "mes", label: "Por mês", href: href({ visao: null }) },
+              { value: "ano", label: "Ano inteiro", href: href({ visao: "ano" }) },
+            ]}
+          />
+          {view === "ano" ? (
+            <VacationMap members={team.members} entries={team.calendar} today={team.today} />
+          ) : (
+            <TeamCalendar
+              key={`${team.scope}-${team.orgUnitId}`}
+              management
+              variant="full"
+              members={team.members.map(({ id, name, image, position, isSelf }) => ({ id, name, image, position, isSelf }))}
+              entries={team.calendar.map(({ id, userId, startDate, endDate, days, status }) => ({ id, userId, startDate, endDate, days, pending: status === "pending" }))}
+              today={team.today}
+              expired={team.kpis.expired}
+              orgUnit={null}
+            />
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

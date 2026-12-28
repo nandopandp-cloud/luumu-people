@@ -108,6 +108,21 @@ test.describe("Férias", () => {
 
     await gotoHydrated(page, "/gestao/ferias");
     await page.getByRole("link", { name: "Mapa de férias" }).click();
+    // Abre no calendário do mês, com navegação, busca e os pedidos em análise.
+    await expect(page.getByRole("heading", { name: "Mapa de férias", exact: true })).toBeVisible();
+    const mapMonth = page.getByRole("combobox", { name: "Mês do calendário" });
+    await mapMonth.selectOption(start.slice(0, 7));
+    const mapRows = page.getByRole("list", { name: /^Férias do time em / }).getByRole("listitem");
+    await expect(mapRows.filter({ hasText: "Fernando Santos" }).getByRole("button", { name: new RegExp(`férias de ${br(start)}`) })).toBeVisible();
+    await page.getByRole("button", { name: "Próximo mês" }).click();
+    await expect(mapMonth).not.toHaveValue(start.slice(0, 7));
+    await page.getByRole("searchbox", { name: "Buscar pessoa no mapa" }).fill("Lucas");
+    await expect(mapRows).toHaveCount(1);
+    await expect(mapRows.filter({ hasText: "Lucas Ferreira" })).toBeVisible();
+    await page.waitForTimeout(400); // fim das transições de cor (o axe mede o contraste)
+    await expectAccessible(page);
+
+    await page.getByRole("link", { name: "Ano inteiro" }).click();
     await expect(page.getByRole("heading", { name: /^Mapa de férias de \d{4}$/ })).toBeVisible();
     // O mesmo cartão do calendário do time ao passar o mouse numa faixa do mapa.
     await page.getByRole("list", { name: /^Férias por pessoa em / }).getByRole("button").first().hover();
